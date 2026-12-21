@@ -1,0 +1,98 @@
+name: Check and package SSH Manager for Tern
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.5'
+          cache-dependency-path: mux/go.sum
+      - name: Install scanning and compilation tools
+        run: |
+          go install github.com/zricethezav/gitleaks/v8@v8.30.1
+          cd "$RUNNER_TEMP"
+          curl -fsSL https://github.com/luau-lang/luau/releases/download/0.751/luau-ubuntu.zip -o luau.zip
+          echo '5078ded062b0fbc9a9250974b4bcaa6cd10886c24ca4cefa75ef6ab6bd4af1e9  luau.zip' | sha256sum -c -
+          unzip luau.zip luau-compile
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Export and scan the source snapshot
+        run: python3 mux/export.py snapshot
+      - name: Check the release tag and tracked file list
+        if: github.ref_type == 'tag'
+        run: |
+          python3 - <<'PY'
+          import os, re, tomllib
+          with open('snapshot/plugin.toml', 'rb') as f:
+              tag = 'v' + tomllib.load(f)['version']
+          if not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+', tag) or os.environ['GITHUB_REF_NAME'] != tag:
+              raise SystemExit('Expected tag ' + tag)
+          PY
+          if [ "$GITHUB_REPOSITORY" = stabey/tern-ssh-manager ]; then
+            diff -u <(git ls-files | sort) <(cd snapshot && find . -type f -printf '%P\n' | sort)
+          fi
+      - name: Compile plugin, test mux and build pinned packages
+        working-directory: snapshot
+        run: |
+          luau-compile --null ./*.luau ui/*.luau
+          python3 -m compileall -q .
+          python3 -I sftp.py --help >/dev/null
+          (cd mux && go mod verify && go test -mod=readonly ./...)
+          bash mux/build.sh
+          (cd dist && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tern-ssh-manager
+          path: snapshot/dist/
+          if-no-files-found: error
+
+  windows:
+    needs: package
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: tern-ssh-manager
+      - name: Check the packaged Windows launcher and isolated Python entry point
+        shell: pwsh
+        run: |
+          Expand-Archive tern-ssh-manager-windows-amd64.zip plugin
+          $exe = './plugin/bin/tsm-mux.exe'
+          if ((Get-FileHash $exe).Hash -ne (Get-FileHash tsm-mux-windows-amd64.exe).Hash) { throw 'Bundled EXE mismatch' }
+          $usage = & $exe 2>&1
+          if ($LASTEXITCODE -ne 2 -or "$usage" -notmatch 'usage: tsm-mux') { throw 'Unexpected launcher result' }
+          python -I plugin/sftp.py --help
+
+  release:
+    needs: windows
+    if: >-
+      github.event_name == 'push' && github.ref_type == 'tag' &&
+      github.repository == 'stabey/tern-ssh-manager' && github.event.repository.visibility == 'public'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: tern-ssh-manager
+      - name: Publish verified assets without checking out source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum -c SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
+            tern-ssh-manager.zip tern-ssh-manager-windows-{amd64,arm64}.zip tsm-mux-windows-{amd64,arm64}.exe \
+            SHA256SUMS LICENSE THIRD_PARTY_NOTICES.md

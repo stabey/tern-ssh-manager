@@ -1,0 +1,480 @@
+/* Scoped to the SSH sidebar bundle. */
+:scope {
+	display: flex;
+	flex-direction: column;
+	flex: 0 0 auto;
+	max-height: 80%;
+	overflow: hidden;
+}
+
+:scope > .plugin-ui {
+	display: flex;
+	flex-direction: column;
+	flex: 0 1 auto;
+	min-height: 0;
+	min-width: 0;
+}
+
+.ssh-sb {
+	display: flex;
+	flex-direction: column;
+	flex: 0 1 auto;
+	height: var(--ssh-height, 40vh);
+	min-height: 150px;
+	max-height: 80vh;
+	color: var(--t1);
+	font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+	font-size: 12px;
+	user-select: none;
+}
+
+.ssh-sb-grip {
+	flex: none;
+	height: 8px;
+	cursor: row-resize;
+	background: linear-gradient(transparent 3px, var(--l2) 3px 4px, transparent 4px);
+}
+
+.ssh-sb-grip:hover,
+.ssh-sb-grip.dragging {
+	background: linear-gradient(transparent 3px, var(--accent) 3px 5px, transparent 5px);
+}
+
+.ssh-sb.is-folded {
+	height: auto;
+	min-height: 0;
+}
+
+.ssh-sb.is-folded > :not(.ssh-sb-hdr) {
+	display: none;
+}
+
+.ssh-sb .is-hidden {
+	display: none !important;
+}
+
+.ssh-sb-hdr {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 6px;
+	padding: 4px 8px 6px;
+	flex-shrink: 0;
+}
+
+.ssh-sb-title {
+	display: flex;
+	align-items: center;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	cursor: pointer;
+	gap: 4px;
+	min-width: 0;
+}
+
+.ssh-sb-ico {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 14px;
+	height: 14px;
+	color: var(--accent);
+	flex-shrink: 0;
+}
+
+.ssh-sb-name {
+	font-size: 12px;
+	font-weight: 650;
+	letter-spacing: 0.2px;
+	color: var(--t1);
+	flex-shrink: 0;
+	white-space: nowrap;
+}
+
+.ssh-sb-badge {
+	padding: 1px 6px;
+	border-radius: 999px;
+	background: var(--l1);
+	color: var(--t3);
+	font-family: var(--mono);
+	font-size: 10px;
+	font-weight: 600;
+	flex-shrink: 0;
+	white-space: nowrap;
+}
+
+.ssh-sb-host {
+	padding: 1px 6px;
+	border-radius: 4px;
+	background: rgb(from var(--accent) r g b / 14%);
+	color: var(--accent);
+	font-size: 10px;
+	font-weight: 600;
+	max-width: 84px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ssh-sb-actions {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	flex-shrink: 0;
+}
+
+.ssh-sb-iconbtn,
+.ssh-sb-rowbtn,
+.ssh-sb-clear {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 24px;
+	height: 24px;
+	padding: 0;
+	border: 0;
+	border-radius: 5px;
+	background: transparent;
+	color: var(--t3);
+	cursor: pointer;
+}
+
+.ssh-sb-iconbtn:hover,
+.ssh-sb-rowbtn:hover,
+.ssh-sb-clear:hover {
+	background: var(--l1);
+	color: var(--t1);
+}
+
+.ssh-sb-search {
+	position: relative;
+	display: flex;
+	align-items: center;
+	margin: 0 10px 8px;
+	padding: 0 6px;
+	height: 28px;
+	border: 1px solid var(--l2);
+	border-radius: 6px;
+	background: var(--l1);
+	gap: 6px;
+	flex-shrink: 0;
+}
+
+.ssh-sb-search:focus-within {
+	border-color: var(--accent);
+	background: var(--bg-6, var(--l2));
+}
+
+.ssh-sb-search-ico {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 13px;
+	height: 13px;
+	color: var(--t3);
+	flex-shrink: 0;
+}
+
+.ssh-sb-input {
+	flex: 1;
+	min-width: 0;
+	height: 100%;
+	border: 0;
+	outline: none;
+	background: transparent;
+	color: var(--t1);
+	font-family: inherit;
+	font-size: 12px;
+}
+
+.ssh-sb-input::placeholder {
+	color: var(--t4);
+}
+
+.ssh-sb-clear {
+	width: 20px;
+	height: 20px;
+}
+
+.ssh-sb-list {
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	padding: 0 6px 8px;
+	outline: none;
+}
+
+.ssh-sb-sec {
+	display: flex;
+	flex-direction: column;
+	margin-bottom: 6px;
+}
+
+.ssh-sb-sec-head {
+	display: flex;
+	align-items: center;
+	gap: 5px;
+	width: 100%;
+	padding: 5px 6px 4px;
+	border: 0;
+	border-radius: 5px;
+	background: transparent;
+	color: var(--t3);
+	font-family: inherit;
+	font-size: 11px;
+	font-weight: 600;
+	text-align: left;
+	cursor: pointer;
+}
+
+.ssh-sb-sec-head:hover {
+	background: var(--l1);
+	color: var(--t1);
+}
+
+.ssh-sb-sec-head.drop-over {
+	background: rgb(from var(--accent) r g b / 16%);
+	color: var(--t1);
+}
+
+.ssh-sb-sec-chev {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 12px;
+	height: 12px;
+	flex-shrink: 0;
+}
+
+.ssh-sb-sec-title {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ssh-sb-sec-count {
+	font-family: var(--mono);
+	font-size: 10px;
+	color: var(--t4);
+}
+
+.ssh-sb-sec-items {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+
+.ssh-sb-sec-items.drop-over {
+	background: rgb(from var(--accent) r g b / 8%);
+	border-radius: 6px;
+}
+
+.ssh-sb-sec-items.drop-end {
+	box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+.ssh-sb-row {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 6px 6px 6px 9px;
+	border-radius: 6px;
+	border-left: 3px solid transparent;
+	cursor: pointer;
+	min-width: 0;
+	outline: none;
+}
+
+.ssh-sb-row:hover {
+	background: var(--l1);
+}
+
+.ssh-sb-row.is-selected {
+	background: rgb(from var(--accent) r g b / 14%);
+}
+
+.ssh-sb-row.is-focused {
+	box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b / 45%);
+}
+
+.ssh-sb-row[data-color='red'] { border-left-color: #da655f; }
+.ssh-sb-row[data-color='orange'] { border-left-color: #d98c49; }
+.ssh-sb-row[data-color='yellow'] { border-left-color: #bea240; }
+.ssh-sb-row[data-color='green'] { border-left-color: #5ca973; }
+.ssh-sb-row[data-color='teal'] { border-left-color: #42aaa7; }
+.ssh-sb-row[data-color='blue'] { border-left-color: #638fcc; }
+.ssh-sb-row[data-color='purple'] { border-left-color: #9e78c6; }
+.ssh-sb-row[data-color='pink'] { border-left-color: #c77ca0; }
+
+.ssh-sb-row.dragging {
+	opacity: 0.72;
+}
+
+.ssh-sb-row.drop-before {
+	box-shadow: 0 -2px 0 var(--accent);
+}
+
+.ssh-sb-row-main {
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+}
+
+.ssh-sb-row-top {
+	display: flex;
+	align-items: center;
+	gap: 5px;
+	min-width: 0;
+}
+
+.ssh-sb-row-name {
+	font-size: 12px;
+	font-weight: 550;
+	color: var(--t1);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ssh-sb-live {
+	flex-shrink: 0;
+	font-family: var(--mono);
+	font-size: 10px;
+	font-weight: 600;
+	color: var(--ok, #4caf50);
+}
+
+.ssh-sb-tunnel {
+	flex-shrink: 0;
+	font-family: var(--mono);
+	font-size: 10px;
+	font-weight: 600;
+	color: var(--accent);
+}
+
+.ssh-sb-tunnel.is-warn {
+	color: var(--warn, #d98c49);
+}
+
+.ssh-sb-tunnel.is-err {
+	color: var(--bad, #cc554e);
+}
+
+.ssh-sb-row-target {
+	font-family: var(--mono);
+	font-size: 10.5px;
+	color: var(--t3);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ssh-sb-row-acts {
+	display: none;
+	align-items: center;
+	gap: 1px;
+	flex-shrink: 0;
+}
+
+.ssh-sb-row:hover .ssh-sb-row-acts,
+.ssh-sb-row.is-selected .ssh-sb-row-acts,
+.ssh-sb-row:focus-within .ssh-sb-row-acts {
+	display: flex;
+}
+
+.ssh-sb-empty {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	text-align: center;
+	gap: 10px;
+	padding: 28px 14px;
+	color: var(--t3);
+}
+
+.ssh-sb-empty-ico {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 24px;
+	height: 24px;
+	color: var(--t4);
+}
+
+.ssh-sb-empty-msg {
+	font-size: 12px;
+	line-height: 1.45;
+}
+
+.ssh-sb-empty-acts {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	width: 100%;
+	max-width: 190px;
+}
+
+.ssh-sb-btn {
+	height: 28px;
+	padding: 0 10px;
+	border: 1px solid var(--l2);
+	border-radius: 6px;
+	background: var(--l1);
+	color: var(--t1);
+	font-family: inherit;
+	font-size: 12px;
+	font-weight: 550;
+	cursor: pointer;
+}
+
+.ssh-sb-btn:hover {
+	background: var(--l2);
+}
+
+.ssh-sb-btn.is-primary {
+	border-color: var(--accent-fill);
+	background: var(--accent-fill);
+	color: white;
+}
+
+.ssh-sb-ftr {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 6px 10px;
+	border-top: 1px solid var(--l1);
+	flex-shrink: 0;
+}
+
+.ssh-sb-ftr-text {
+	font-size: 11px;
+	color: var(--t3);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ssh-sb-ftr-btn {
+	padding: 2px 7px;
+	border: 1px solid var(--l2);
+	border-radius: 5px;
+	background: transparent;
+	color: var(--t2);
+	font-family: inherit;
+	font-size: 11px;
+	font-weight: 550;
+	cursor: pointer;
+	flex-shrink: 0;
+}
+
+.ssh-sb-ftr-btn:hover {
+	background: var(--l1);
+	color: var(--t1);
+}

@@ -1,0 +1,40 @@
+schema = 1
+id = "ssh-manager"
+name = "SSH Manager"
+version = "0.1.0"
+icon = "terminal"
+description = "SSH profiles, jumps and port forwards through the local OpenSSH. Does not install Tern on the server."
+host = "host.luau"
+window = "window-entry.luau"
+locales = "locales"
+default_locale = "en"
+
+[ui.sidebar]
+entry = "ui/sidebar_ui.luau"
+styles = ["ui/sidebar.css"]
+
+[ui.editor]
+entry = "ui/editor_ui.luau"
+styles = ["ui/editor.css"]
+
+[ui.book]
+entry = "ui/book_ui.luau"
+styles = ["ui/book.css"]
+
+[ui.files]
+entry = "ui/files_ui.luau"
+styles = ["ui/files.css"]
+
+[[blocks]]
+id = "book"
+ui = "book"
+title = "SSH"
+icon = "terminal"
+palette = true
+
+[[blocks]]
+id = "files"
+ui = "files"
+title = "SFTP files"
+icon = "folder"
+palette = true

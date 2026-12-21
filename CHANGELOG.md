@@ -1,0 +1,10 @@
+# Changelog / 更新日志
+
+## [v0.1.0](https://github.com/stabey/tern-ssh-manager/releases/tag/v0.1.0) — First public release / 首个公开版本
+
+### Added / 新功能
+
+- Manage SSH profiles in English or Chinese, import and export OpenSSH configuration, and connect through jump hosts. / 使用中英文界面管理 SSH 连接，导入、导出 OpenSSH 配置，通过跳板机连接。
+- Run Expect/Send login scripts, set up local, remote or dynamic port forwarding, and manage background tunnels. / 执行 Expect/Send 登录脚本，配置本地、远程或动态端口转发，管理后台隧道。
+- Browse, preview, edit and transfer remote files in a graphical SFTP pane. / 在图形化 SFTP 窗格中浏览、预览、编辑和传输远程文件。
+- Reuse SSH connections via OpenSSH ControlMaster on macOS and Linux or the optional `tsm-mux` helper on Windows. / 在 macOS 和 Linux 上通过 OpenSSH ControlMaster、在 Windows 上通过可选的 `tsm-mux` 辅助程序复用 SSH 连接。
