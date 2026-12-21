@@ -4,7 +4,10 @@ English · [简体中文](README.zh-CN.md)
 
 Manage SSH connections, open SFTP files and keep port forwards running in [Tern](https://stencil.so/tern). Connect to an ordinary SSH server **without installing Tern on it**. The plugin uses OpenSSH on the machine you connect from, with optional connection sharing on Windows.
 
-![SSH connection manager in Tern](docs/images/manager-en.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/manager-en-dark.png">
+  <img src="docs/images/manager-en.png" alt="SSH Manager in Tern with grouped profiles and connection details">
+</picture>
 
 - **Find a server:** import selected hosts from `~/.ssh/config`, group profiles and search by name, user, address or port directly in Tern’s command palette.
 - **Open a workspace:** split a session into another login on the same server, or open several saved connections together in a grid.

@@ -1,5 +1,11 @@
 # Changelog / 更新日志
 
+## Unreleased / 尚未发布
+
+## [v0.1.1](https://github.com/stabey/tern-ssh-manager/releases/tag/v0.1.1)
+
+- The SSH Manager block now follows Tern’s theme for panels, selections, controls and dialogs. / SSH 管理器窗格的面板、选中状态、控件和对话框现在跟随 Tern 主题。
+
 ## [v0.1.0](https://github.com/stabey/tern-ssh-manager/releases/tag/v0.1.0) — First public release / 首个公开版本
 
 ### Added / 新功能

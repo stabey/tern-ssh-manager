@@ -25,6 +25,7 @@ SOURCE = RUNTIME + '''
 README.md README.zh-CN.md SECURITY.md CHANGELOG.md
 docs/installation.md docs/configuration.md docs/troubleshooting.md docs/development.md
 docs/images/manager-en.png docs/images/manager-zh.png
+docs/images/manager-en-dark.png docs/images/manager-zh-dark.png
 mux/build.sh mux/manifest.py mux/export.py mux/package.py
 mux/go.mod mux/go.sum mux/mux_test.go mux/daemon.go mux/client.go mux/main.go
 mux/proto.go mux/knownhosts.go mux/forward.go mux/auth.go mux/ipc.go mux/spec.go

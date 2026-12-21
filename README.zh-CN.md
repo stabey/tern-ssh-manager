@@ -4,7 +4,10 @@
 
 在 [Tern](https://stencil.so/tern) 里管理 SSH 连接、浏览 SFTP 文件、运行后台端口转发。连接普通 SSH 服务器时，**不用在目标服务器上安装 Tern**。插件默认使用发起连接一侧的 OpenSSH，Windows 也可选装连接复用组件。
 
-![Tern 中的 SSH 连接管理器](docs/images/manager-zh.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/manager-zh-dark.png">
+  <img src="docs/images/manager-zh.png" alt="Tern 中的 SSH 管理器、分组列表与连接详情">
+</picture>
 
 - **快速找服务器**：从 `~/.ssh/config` 选择要导入的主机，按组管理档案。在命令面板输入名称、用户名、地址或端口即可连接。
 - **打开工作空间**：分屏登录同一台服务器，或把多台服务器保存成工作空间，下次按选定布局一起打开。
