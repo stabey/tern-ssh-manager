@@ -22,6 +22,7 @@ local state = {
 		remoteRpc = false,
 		remoteHostName = "",
 		remoteNeedsOpen = false,
+		updateVersion = "",
 	},
 	query = "",
 	selectedId = "",
@@ -109,6 +110,16 @@ local function sync_chrome(ui: PaneUI)
 	local m = state.model
 	local profiles = if type(m.profiles) == "table" then m.profiles else {}
 	ui.text("hdr-count", tostring(#profiles))
+
+	local version = m.updateVersion
+	if type(version) == "string" and version ~= "" then
+		local label = T("ui.side.updateAvailable", { version = version })
+		ui.attr("hdr-update", "title", label)
+		ui.attr("hdr-update", "aria-label", label)
+		ui.classes("hdr-update", "ssh-sb-iconbtn ssh-sb-update")
+	else
+		ui.classes("hdr-update", "is-hidden")
+	end
 
 	if m.isRemote and type(m.remoteHostName) == "string" and m.remoteHostName ~= "" then
 		ui.classes("hdr-host", "ssh-sb-host")
@@ -715,10 +726,17 @@ return {
 		ui.classes("hdr-label", "ssh-sb-name")
 		ui.text("hdr-label", "SSH")
 
-		ui.el("hdr-count", "hdr-left", "span")
+		ui.el("hdr-update", "hdr", "button")
+		ui.attr("hdr-update", "type", "button")
+		ui.bind("hdr-update", "click")
+
+		ui.el("hdr-meta", "hdr", "div")
+		ui.classes("hdr-meta", "ssh-sb-meta")
+
+		ui.el("hdr-count", "hdr-meta", "span")
 		ui.classes("hdr-count", "ssh-sb-badge")
 
-		ui.el("hdr-host", "hdr-left", "span")
+		ui.el("hdr-host", "hdr-meta", "span")
 		ui.classes("hdr-host", "ssh-sb-host is-hidden")
 
 		ui.el("hdr-actions", "hdr", "div")
@@ -870,6 +888,9 @@ return {
 					end
 				end
 			end
+			return
+		elseif kind == "click" and key == "hdr-update" then
+			ui.send("updates", "click", "")
 			return
 		elseif kind == "click" and key == "hdr-left" then
 			folded = not folded

@@ -18,6 +18,7 @@ local function native_arch(): string
 end
 
 local arch = native_arch()
+M.arch = arch
 local digest = release.sha256[arch]
 local directory = if digest then tern.plugin.data .. "/bin/v" .. release.version .. "/" .. arch .. "-" .. digest else ""
 local target = directory .. "/tsm-mux.exe"

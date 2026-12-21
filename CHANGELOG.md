@@ -2,6 +2,10 @@
 
 ## Unreleased / 尚未发布
 
+## [v0.1.2](https://github.com/stabey/tern-ssh-manager/releases/tag/v0.1.2)
+
+- Check for stable releases in SSH Manager, snooze or skip reminders, and install a verified package after confirmation. / SSH 管理器支持稳定版更新提醒、稍后提醒、跳过版本及确认后校验安装。
+
 ## [v0.1.1](https://github.com/stabey/tern-ssh-manager/releases/tag/v0.1.1)
 
 - The SSH Manager block now follows Tern’s theme for panels, selections, controls and dialogs. / SSH 管理器窗格的面板、选中状态、控件和对话框现在跟随 Tern 主题。

@@ -53,6 +53,8 @@ The UI follows Tern’s language setting (Simplified Chinese or English). With v
 
 ## Updates and removal
 
+On desktop, **SSH Manager: Updates…** shows the installed and latest stable versions, release notes and the daily check switch. Official GitHub installs check GitHub once every 24 hours by default. Local ZIP copies start with checks off; linked checkouts and other Git origins are excluded. Click the dot beside **SSH** to review a release, skip it, or snooze for 24 hours. Checking never installs code. **Update Now** asks for confirmation, verifies the release ZIP and uses the Tern CLI to replace the local copy. Finish transfers and save drafts before reloading. Remote Tern Hosts must be updated separately.
+
 Finish transfers and login scripts first. To update an installed copy, reinstall from the **new** extracted directory with `tern plugin install ./tern-ssh-manager --force`, or run `tern plugin install github.com/stabey/tern-ssh-manager --force` for the default branch. Tern replaces the package and reloads it; `tern plugin reload ssh-manager` alone does not download updates.
 
 For a development link (`tern plugin link .`), update the checkout in place. Use `tern plugin unlink ssh-manager` before switching to an installed copy. To remove an installed copy, run `tern plugin remove ssh-manager`. Removal keeps the plugin data directory; it is **not** a credential wipe. See [Tern’s distribution guide](https://docs.stencil.so/tern/guides/distribution.html) and [CLI reference](https://docs.stencil.so/tern/reference/cli.html).

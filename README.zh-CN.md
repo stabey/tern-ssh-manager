@@ -53,6 +53,8 @@ tern plugin list
 
 ## 更新与卸载
 
+桌面端运行 **SSH 管理器：检查更新…** 可查看当前版本、最新稳定版、更新说明和联网开关。官方 GitHub 安装默认每 24 小时自动检查一次；本地 ZIP 副本默认关闭，开发链接版和其他 Git 来源不参与。点 **SSH** 旁的小圆点可查看详情、跳过此版本或推迟 24 小时。不会静默安装。选择「立即更新」并确认后才下载、校验发行包并用 Tern CLI 替换本机副本。请先结束传输、保存草稿，远程 Tern Host 需单独更新。
+
 先等文件传输和登录脚本结束。更新已安装的副本时，使用**新版**解压目录执行 `tern plugin install ./tern-ssh-manager --force`；也可用 `tern plugin install github.com/stabey/tern-ssh-manager --force` 更新到默认分支。Tern 会替换插件包并重载。单独执行 `tern plugin reload ssh-manager` 只重载现有代码，不会下载更新。
 
 使用 `tern plugin link .` 链接源码的开发者，直接更新源码目录即可。要改用安装副本，先执行 `tern plugin unlink ssh-manager`。卸载已安装的副本用 `tern plugin remove ssh-manager`。卸载会保留插件数据目录，**不等于清除凭据**。详见 Tern 官方[分发指南](https://docs.stencil.so/tern/guides/distribution.html)和[命令行参考](https://docs.stencil.so/tern/reference/cli.html)。

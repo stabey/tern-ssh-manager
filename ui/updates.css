@@ -1,0 +1,61 @@
+.su-backdrop {
+	position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+	background: rgb(0 0 0 / 34%);
+}
+.su-root {
+	box-sizing: border-box; width: 510px; max-width: calc(100vw - 24px); max-height: calc(100vh - 32px);
+	display: flex; flex-direction: column; min-width: 0; overflow: auto;
+	border: 1px solid var(--l2); border-radius: 13px; background: var(--bg-6);
+	box-shadow: 0 16px 64px rgb(0 0 0 / 25%); color: var(--t1);
+	font: 13px/1.45 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+	user-select: none; overflow-wrap: anywhere; outline: none;
+}
+.su-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.su-header, .su-actions { flex: none; padding: 12px 18px; }
+.su-header { flex-wrap: nowrap; border-bottom: 1px solid var(--l2); }
+.su-title { flex: 1; min-width: 0; font-size: 15px; font-weight: 650; }
+.su-icon { display: inline-flex; width: 17px; height: 17px; color: var(--accent); flex: none; }
+.su-body { min-height: 90px; overflow: auto; padding: 18px; }
+.su-body > * + * { margin-top: 14px; }
+.su-versions { gap: 12px; }
+.su-group { flex: 1 1 102px; min-width: 0; }
+.su-hint { font-size: 12px; color: var(--t3); }
+.su-version { margin-top: 3px; font: 600 15px/1.4 var(--mono); user-select: text; }
+.su-new { color: var(--accent-ink); }
+.su-message, .su-notes { color: var(--t2); white-space: pre-wrap; user-select: text; }
+.su-label { font-weight: 600; margin-bottom: 7px; }
+.su-notes {
+	max-height: min(28vh, 220px); overflow: auto; padding: 10px 12px;
+	border: 1px solid var(--l2); border-radius: 7px; background: var(--l1); line-height: 1.55;
+}
+.su-checks { justify-content: space-between; padding-top: 14px; border-top: 1px solid var(--l2); }
+.su-checks > .su-hint { flex-basis: 100%; }
+.su-actions { justify-content: flex-end; border-top: 1px solid var(--l2); }
+.su-actions > .su-link { margin-right: auto; }
+.su-root button {
+	display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+	box-sizing: border-box; padding: 6px 11px; border-radius: 6px; border: 1px solid transparent;
+	background: transparent; color: var(--t1); font: inherit; font-weight: 550; cursor: pointer;
+}
+.su-root .su-button { border-color: var(--l2); background: var(--l1); }
+.su-root .su-link, .su-root .su-close { padding: 5px; color: var(--t2); }
+.su-root .su-close { flex: none; width: 28px; height: 28px; }
+.su-root button:hover { background: var(--l2); color: var(--t1); }
+.su-root .su-primary { background: var(--accent-fill); color: white; }
+.su-root .su-primary:hover { background: var(--accent-fill-hover); color: white; }
+.su-root button:disabled { opacity: 0.5; cursor: default; }
+.su-root button:focus-visible, .su-notes:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.su-root .su-toggle { text-align: left; padding: 5px 3px; }
+.su-toggle::before {
+	content: ''; flex: none; width: 28px; height: 16px; border-radius: 8px;
+	background: radial-gradient(circle at 8px center, white 5.5px, transparent 6px), var(--t4);
+}
+.su-toggle[aria-pressed='true']::before {
+	background: radial-gradient(circle at 20px center, white 5.5px, transparent 6px), var(--accent-fill);
+}
+.su-root .su-hidden { display: none; }
+@media (max-width: 460px) {
+	.su-header, .su-actions, .su-body { padding: 10px 12px; }
+	.su-actions, .su-checks { gap: 6px; }
+	.su-root .su-button, .su-root .su-primary { padding: 6px 8px; }
+}

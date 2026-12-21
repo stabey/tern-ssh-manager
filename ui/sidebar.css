@@ -70,7 +70,16 @@
 	background: transparent;
 	cursor: pointer;
 	gap: 4px;
+	flex: none;
+}
+
+.ssh-sb-meta {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	flex: 1;
 	min-width: 0;
+	overflow: hidden;
 }
 
 .ssh-sb-ico {
@@ -121,7 +130,11 @@
 	display: flex;
 	align-items: center;
 	gap: 2px;
-	flex-shrink: 0;
+	min-width: 0;
+}
+
+.ssh-sb-actions > .ssh-sb-iconbtn {
+	min-width: 0;
 }
 
 .ssh-sb-iconbtn,
@@ -138,6 +151,19 @@
 	background: transparent;
 	color: var(--t3);
 	cursor: pointer;
+}
+
+.ssh-sb-update {
+	flex: none;
+	margin-inline: -4px;
+}
+
+.ssh-sb-update::before {
+	content: "";
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+	background: var(--accent);
 }
 
 .ssh-sb-iconbtn:hover,

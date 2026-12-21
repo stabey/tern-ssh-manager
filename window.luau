@@ -3635,6 +3635,8 @@ local function notify_local_book_refresh(cx)
 	end
 end
 
+local updates = require("./updates")
+
 local function build_sidebar_model(cx)
 	local h = cx and cx.hosts and cx.hosts:current()
 	local is_remote = h ~= nil and h.kind ~= "local"
@@ -3772,6 +3774,7 @@ local function build_sidebar_model(cx)
 	return {
 		locale = tern.i18n.locale(),
 		profiles = tern.json.array(out_profiles),
+		updateVersion = updates.badge(),
 		recentIds = tern.json.array(recent_ids),
 		focusedProfileId = focused_profile_id,
 		activeCount = active_total,
@@ -3794,6 +3797,7 @@ end
 
 local function handle_sidebar_event(ev, cx)
 	if type(ev) ~= "table" or not cx then return end
+	if ev.key == "updates" and ev.ev == "click" then return updates.open(cx) end
 	local act = tostring(ev.ev or "")
 	local key = tostring(ev.key or "")
 	local val = tostring(ev.value or "")
@@ -3877,6 +3881,7 @@ local function handle_sidebar_event(ev, cx)
 end
 
 sidebar.register(build_sidebar_model, handle_sidebar_event, is_sidebar_available, toggle_book_pane)
+updates.register(sidebar.update)
 
 tern.on("locale", function(_, cx)
 	local group = L("cmd.servers")

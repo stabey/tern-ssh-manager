@@ -11,7 +11,8 @@ i18n.luau login.luau mux_manager.luau mux_prompt.luau mux_release.luau notificat
 pane_actions.luau quick_connect.luau sftp.luau sftp_session.luau sftp_transfers.luau
 sidebar.luau ssh.luau ssh_tools.luau store.luau text_edit.luau tunnel_widget.luau
 tunnels.luau window-entry.luau window.luau window_connections.luau window_panes.luau
-workspaces.luau
+workspaces.luau updates.luau update_install.luau
+ui/updates.css ui/updates_ui.luau
 sftp-askpass.cs sftp.py sftp_askpass.py sftp_i18n.py sftp_windows.py
 ssh-launch.cmd ssh_expect.py ssh_hostkey_guard.py
 ui/book.css ui/book_ui.luau ui/editor.css ui/editor_ui.luau
