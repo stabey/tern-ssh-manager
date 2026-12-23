@@ -67,10 +67,9 @@ function M.win_mux_eligible(profile, book, mode): boolean
 				if err then
 					return false
 				end
-				if hop then
-					if not walk_ok(hop) then
-						return false
-					end
+				-- Only OpenSSH can read options for unimported aliases in ~/.ssh/config.
+				if not hop or not walk_ok(hop) then
+					return false
 				end
 			end
 		end
@@ -437,6 +436,12 @@ function M.command_line(argv, title, askpass, done, ready_token, window_key, opt
 		argv = tracked
 	end
 	local function finish(command)
+		-- fish and POSIX shells disagree about backslashes inside single quotes.
+		-- Escape backslashes and apostrophes outside the quoted segments instead.
+		local quoted = "'" .. command:gsub("[\\']", function(char)
+			return "'\\" .. char .. "'"
+		end) .. "'"
+		command = (if no_exec then "" else "exec ") .. "/bin/sh -c " .. quoted
 		if done then
 			tern.timer(0, function(cx) done(command, nil, cx) end)
 			return nil
@@ -823,7 +828,37 @@ local function emit(lines, key, value)
 	table.insert(lines, "  " .. key .. " " .. value)
 end
 
-local function emit_profile(lines, profile, book, target_id, mode)
+-- OpenSSH's implicit ProxyCommand does not quote the inherited -F path.
+-- Use a relative -F for the child so any remaining -J hops inherit a safe path.
+local function jump_command(path, jump, profile)
+	if tern.runtime.os == "windows" or jump:lower() == "none" or not path:find("[^%w_./%-]") then
+		return nil
+	end
+	local dir, file = path:match("^(.*)/([^/]+)$")
+	if not dir or dir == "" or not file then
+		return nil
+	end
+	local prefix, last = jump:match("^(.*),([^,]+)$")
+	local hop = M.parse_target(last or jump)
+	if not hop then
+		return nil
+	end
+	local args = { "ssh", "-F", sh_quote("./" .. file), "-W", sh_quote("[" .. profile.host .. "]:" .. profile.port) }
+	if prefix then
+		table.insert(args, "-J " .. sh_quote(prefix))
+	end
+	if hop.user ~= "" then
+		table.insert(args, "-l " .. sh_quote(hop.user))
+	end
+	if (last or jump):match(":%d+$") then
+		table.insert(args, "-p " .. hop.port)
+	end
+	table.insert(args, "-- " .. sh_quote(hop.host))
+	local command = "cd " .. sh_quote(dir) .. " && exec " .. table.concat(args, " ")
+	return "sh -c " .. (sh_quote(command):gsub("%%", "%%%%"))
+end
+
+local function emit_profile(lines, profile, book, target_id, mode, path)
 	local is_target = profile.id == target_id
 	table.insert(lines, "")
 	table.insert(lines, "Host " .. M.alias(profile))
@@ -846,8 +881,17 @@ local function emit_profile(lines, profile, book, target_id, mode)
 		emit(lines, "ForwardX11", if profile.x11 then "yes" else "no")
 	end
 	local jump = M.jump_spec(profile, book)
-	if jump and jump ~= "" then
+	local proxy = if jump and jump ~= "" then jump_command(path, jump, profile) else nil
+	if proxy then
+		emit(lines, "ProxyCommand", proxy)
+	elseif jump and jump ~= "" then
 		emit(lines, "ProxyJump", jump)
+	end
+	local control = if profile.multiplex then M.control_path() else nil
+	if control and proxy then
+		-- %C includes ProxyJump, but not ProxyCommand; keep different routes apart.
+		local key = tern.sha256(table.concat({ profile.user, profile.host, tostring(profile.port), jump }, "\n")):sub(1, 40)
+		control = control:gsub("%%C", key)
 	end
 	if profile.proxyCommand ~= "" then
 		emit(lines, "ProxyCommand", profile.proxyCommand)
@@ -881,7 +925,6 @@ local function emit_profile(lines, profile, book, target_id, mode)
 		emit(lines, "ControlMaster", "no")
 		emit(lines, "ControlPath", "none")
 	elseif mode == "sftp" then
-		local control = if profile.multiplex then M.control_path() else nil
 		if control then
 			local has_forwards_or_x11 = is_target and (
 				profile.x11 == true
@@ -902,7 +945,6 @@ local function emit_profile(lines, profile, book, target_id, mode)
 			emit(lines, "ControlPath", "none")
 		end
 	else
-		local control = if profile.multiplex then M.control_path() else nil
 		if control then
 			emit(lines, "ControlMaster", "auto")
 			emit(lines, "ControlPath", qcfg(control))
@@ -1819,18 +1861,32 @@ function M.prepare(profile, book, mode, files)
 	for _, other in chain do
 		-- A hop's remote command would run on the jump connection. Only the
 		-- destination keeps one, and only for an interactive shell.
-		emit_profile(lines, other, book, profile.id, mode)
+		emit_profile(lines, other, book, profile.id, mode, path)
 	end
-	if profile.useDefaults then
+	local external = false
+	for _, other in chain do
+		for _, token in store.jump_tokens(other) do
+			if token:lower() ~= "none" and not store.lookup(book, token) then
+				external = true
+				break
+			end
+		end
+		if external then break end
+	end
+	if profile.useDefaults or external then
 		local user_config = M.config_path()
 		if user_config and tern.fs.exists(user_config) then
-			-- After the last Host line an Include would belong to that block,
-			-- the destination alone. Match all puts it back at the top level
-			-- so every hop reads it. Host patterns there still see the alias
-			-- (hN); only Host * and Match host (the real address) apply.
 			table.insert(lines, "")
-			table.insert(lines, "Match all")
-			table.insert(lines, "  Include " .. qcfg(user_config))
+			if profile.useDefaults then
+				table.insert(lines, "Match all")
+			else
+				-- Allow external aliases and their own hops to read the user config,
+				-- without applying its defaults to generated profiles.
+				local match = { "*" }
+				for _, other in chain do table.insert(match, "!" .. M.alias(other)) end
+				table.insert(lines, "Match originalhost " .. table.concat(match, ","))
+			end
+			emit(lines, "Include", qcfg(user_config))
 		end
 	end
 	local body = table.concat(lines, "\n")

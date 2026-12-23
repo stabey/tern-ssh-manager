@@ -717,6 +717,12 @@ function M.inspect_and_probe(pane: any, profile: any, book: any, on_done: (res: 
 			return
 		end
 		local resolved = M.parse_ssh_g(g_stdout)
+		if resolved.proxyjump == "" then
+			local jump_spec = ssh.jump_spec(profile, book)
+			if type(jump_spec) == "string" and jump_spec ~= "" and jump_spec:lower() ~= "none" then
+				resolved.proxyjump = jump_spec
+			end
+		end
 		local probe_argv = {
 			"ssh",
 			"-F",

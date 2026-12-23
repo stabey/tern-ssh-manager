@@ -160,6 +160,9 @@ function M.cancel(state: any): boolean
 	session.pending_queue = {}
 	if session.mode == "stdio" and session.child then
 		pcall(function()
+			session.child:close_stdin()
+		end)
+		pcall(function()
 			session.child:kill("terminate")
 		end)
 		return true

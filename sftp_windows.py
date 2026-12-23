@@ -2,6 +2,7 @@
 
 import ctypes
 from ctypes import wintypes
+import msvcrt
 import threading
 
 kernel = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -113,6 +114,26 @@ class ChildJob:
 kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
 kernel.OpenProcess.restype = wintypes.HANDLE
 kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+kernel.GetFileType.argtypes = [wintypes.HANDLE]
+kernel.GetFileType.restype = wintypes.DWORD
+kernel.PeekNamedPipe.argtypes = [
+    wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD,
+    ctypes.POINTER(wintypes.DWORD), ctypes.POINTER(wintypes.DWORD), ctypes.POINTER(wintypes.DWORD),
+]
+kernel.PeekNamedPipe.restype = wintypes.BOOL
+
+
+def pipe_read_status(fd):
+    """Return 1 if fd is readable (or non-pipe), 0 if an open pipe has no data, -1 on pipe EOF."""
+    handle = wintypes.HANDLE(msvcrt.get_osfhandle(fd))
+    if kernel.GetFileType(handle) != 3:  # FILE_TYPE_PIPE
+        return 1
+    avail = wintypes.DWORD(0)
+    if kernel.PeekNamedPipe(handle, None, 0, None, ctypes.byref(avail), None):
+        return 1 if avail.value > 0 else 0
+    if ctypes.get_last_error() in (109, 232, 233):  # ERROR_BROKEN_PIPE, ERROR_NO_DATA, ERROR_PIPE_NOT_CONNECTED
+        return -1
+    return 1
 
 
 class ParentProcess:

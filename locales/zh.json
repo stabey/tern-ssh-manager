@@ -494,7 +494,7 @@
   "ui.diag.cmPath": "ControlMaster 已禁用：套接字路径超过 Unix 的 104 字节限制。",
   "ui.diag.cmPid": "进程 ID：{pid}",
   "ui.diag.cmSessions": "{n} 个会话",
-  "ui.diag.cmWindows": "在 Windows 上，启用 X11、ProxyCommand、~/.ssh/config 默认设置或额外选项时，ControlMaster 不可用。",
+  "ui.diag.cmWindows": "在 Windows 上，启用 X11、ProxyCommand、~/.ssh/config 默认设置、未导入的跳板机或额外选项时，ControlMaster 不可用。",
   "ui.diag.commandFailed": "{command} 执行失败",
   "ui.diag.commandTimeout": "{command} 执行超时",
   "ui.diag.configExit": "ssh -G 已退出，状态码为 {status}",

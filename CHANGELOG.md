@@ -2,6 +2,10 @@
 
 ## Unreleased / 尚未发布
 
+## [v0.1.3](https://github.com/stabey/tern-ssh-manager/releases/tag/v0.1.3)
+
+- Fix SFTP session cancellation and shutdown hangs, support jump hosts when local config paths contain spaces (such as macOS `Application Support`) or reference unimported `~/.ssh/config` aliases, and wrap Unix SSH launch commands safely for non-POSIX shells like `fish`. / 修复 SFTP 会话取消与退出卡死，支持本地配置路径含空格（如 macOS `Application Support`）及引用未导入 `~/.ssh/config` 跳板机别名时的连接，并兼容 `fish` 等非 POSIX Shell 的 SSH 启动引号转义。
+
 ## [v0.1.2](https://github.com/stabey/tern-ssh-manager/releases/tag/v0.1.2)
 
 - Check for stable releases in SSH Manager, snooze or skip reminders, and install a verified package after confirmation. / SSH 管理器支持稳定版更新提醒、稍后提醒、跳过版本及确认后校验安装。

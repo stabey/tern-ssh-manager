@@ -494,7 +494,7 @@
   "ui.diag.cmPath": "ControlMaster disabled: socket path exceeds Unix 104-byte limit.",
   "ui.diag.cmPid": "pid {pid}",
   "ui.diag.cmSessions": "{n} sessions",
-  "ui.diag.cmWindows": "ControlMaster is unavailable on Windows when X11, ProxyCommand, ~/.ssh/config defaults, or Extra options are enabled.",
+  "ui.diag.cmWindows": "ControlMaster is unavailable on Windows when X11, ProxyCommand, ~/.ssh/config defaults, unimported jump hosts, or Extra options are enabled.",
   "ui.diag.commandFailed": "{command} failed",
   "ui.diag.commandTimeout": "{command} timed out",
   "ui.diag.configExit": "ssh -G exited with status {status}",

@@ -19,6 +19,7 @@ from pathlib import Path
 import posixpath
 import queue
 import re
+import select
 import shlex
 import shutil
 import signal
@@ -46,6 +47,34 @@ WINDOW = 64
 MAX_ENTRIES = 2000
 MAX_FOLDER_DEPTH = 32
 PARTIAL_PREVIEW_BYTES = 262144  # 256 KiB
+
+
+def _wait_readable_posix(fd, wake_fd=None, timeout=None):
+    """Wait until fd (or optional wake_fd) is readable without holding Python I/O locks."""
+    fds = [fd] if wake_fd is None else [fd, wake_fd]
+    try:
+        if hasattr(select, "poll") and max(fds) >= 1024:
+            poller = select.poll()
+            for item in fds:
+                poller.register(item, select.POLLIN)
+            timeout_ms = None if timeout is None else max(0, int(timeout * 1000))
+            events = poller.poll(timeout_ms)
+            if not events:
+                return "timeout"
+            ready_fds = {ready_fd for ready_fd, _ in events}
+            if wake_fd is not None and wake_fd in ready_fds:
+                return "wake"
+            if fd in ready_fds:
+                return "fd"
+            return "timeout"
+        readable, _, _ = select.select(fds, [], [], timeout)
+    except InterruptedError:
+        return "timeout"
+    if wake_fd is not None and wake_fd in readable:
+        return "wake"
+    if fd in readable:
+        return "fd"
+    return "timeout"
 
 
 class SftpError(Exception):
@@ -673,6 +702,9 @@ class Sftp:
                 "-s", "--", self.args.host, "sftp",
             ]
         options = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {"start_new_session": True}
+        if self.stopping.is_set():
+            self.close()
+            raise SftpError(tr("native.sftp.closed"))
         try:
             self.process = subprocess.Popen(
                 command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -691,6 +723,9 @@ class Sftp:
         if os.name == "nt" and not use_mux:
             from sftp_windows import ChildJob
             self.job = ChildJob(self.process)
+        if self.stopping.is_set():
+            self.close()
+            raise SftpError(tr("native.sftp.closed"))
         self.stderr_thread = threading.Thread(target=self.drain_stderr, daemon=True)
         self.stderr_thread.start()
         self.activity = time.monotonic()
@@ -774,6 +809,9 @@ class Sftp:
                 low_stderr = stderr_snapshot.lower()
                 was_mux = self._used_mux
                 was_stalled = self._mux_stalled
+                if self.stopping.is_set() and not was_stalled:
+                    self.close()
+                    raise
                 if was_mux and not mux_retried:
                     if (
                         getattr(err, "_tsm_spawn_error", False)
@@ -843,9 +881,47 @@ class Sftp:
             (b"i/o timeout", "native.sftp.sshTimeout"),
             (b"headless askpass requires a saved password or key without passphrase", "native.sftp.headlessAuth"),
         )
+        stderr_stream = self.process.stderr if self.process is not None else None
+        if stderr_stream is None:
+            return
+        stderr_fd = None
+        with contextlib.suppress(AttributeError, OSError, ValueError):
+            stderr_fd = stderr_stream.fileno()
+        win_pipe_status = None
+        if os.name == "nt" and stderr_fd is not None:
+            with contextlib.suppress(ImportError):
+                from sftp_windows import pipe_read_status
+                win_pipe_status = pipe_read_status
+        stop_deadline = None
         try:
             while True:
-                chunk = self.process.stderr.read1(4096)
+                if self.stopping.is_set():
+                    now = time.monotonic()
+                    if stop_deadline is None:
+                        stop_deadline = now + 0.15
+                    elif now >= stop_deadline:
+                        return
+                if stderr_fd is not None:
+                    if os.name != "nt":
+                        status = _wait_readable_posix(stderr_fd, None, timeout=0.05 if self.stopping.is_set() else 0.2)
+                        if status == "timeout":
+                            if self.stopping.is_set():
+                                return
+                            continue
+                    elif win_pipe_status is not None:
+                        status = win_pipe_status(stderr_fd)
+                        if status < 0:
+                            return
+                        if status == 0:
+                            if self.stopping.wait(0.05):
+                                return
+                            continue
+                    try:
+                        chunk = os.read(stderr_fd, 4096)
+                    except (InterruptedError, BlockingIOError):
+                        continue
+                else:
+                    chunk = stderr_stream.read1(4096)
                 if not chunk:
                     return
                 self.raw_stderr = (self.raw_stderr + chunk)[-16384:]
@@ -879,6 +955,7 @@ class Sftp:
         self.terminate()
 
     def terminate(self):
+        self.stopping.set()
         if self.job is not None:
             self.job.terminate()
         elif self.process is not None:
@@ -1806,7 +1883,15 @@ class Sftp:
                 self.terminate()
             with contextlib.suppress(subprocess.TimeoutExpired):
                 self.process.wait(timeout=5)
-            for stream in (self.process.stdin, self.process.stdout, self.process.stderr):
+        current_thread = threading.current_thread()
+        if self.watchdog is not None and self.watchdog is not current_thread:
+            self.watchdog.join(timeout=1.0)
+        if self.stderr_thread is not None and self.stderr_thread is not current_thread:
+            self.stderr_thread.join(timeout=0.5)
+        stderr_alive = self.stderr_thread is not None and self.stderr_thread.is_alive()
+        if self.process is not None:
+            streams = (self.process.stdin, self.process.stdout) if stderr_alive else (self.process.stdin, self.process.stdout, self.process.stderr)
+            for stream in streams:
                 with contextlib.suppress(OSError, ValueError):
                     stream.close()
         if self.job is not None:
@@ -2019,6 +2104,10 @@ def stdio_session(args):
     stopped = threading.Event()
     finished = threading.Event()
     watcher = None
+    reader = None
+    wake_r = None
+    wake_w = None
+    sigterm_received = False
     lines_queue = queue.Queue()
     base_headless = getattr(args, "headless", False)
     in_op = False
@@ -2031,43 +2120,110 @@ def stdio_session(args):
         sys.stdout.buffer.write(line)
         sys.stdout.buffer.flush()
 
+    def wake_reader():
+        fd = wake_w
+        if fd is not None:
+            with contextlib.suppress(OSError):
+                os.write(fd, b"\x00")
+
+    def trigger_stop():
+        stopped.set()
+        wake_reader()
+        current = connection
+        if current is not None:
+            current.terminate()
+        lines_queue.put(None)
+
     try:
         parent_pid = os.getppid()
+        win_pipe_status = None
         if os.name == "nt":
-            from sftp_windows import ParentProcess
+            from sftp_windows import ParentProcess, pipe_read_status
             parent = ParentProcess(parent_pid)
+            win_pipe_status = pipe_read_status
+
+        stdin_buf = getattr(sys.stdin, "buffer", None)
+        stdin_fd = None
+        if stdin_buf is not None:
+            with contextlib.suppress(AttributeError, OSError, ValueError):
+                stdin_fd = stdin_buf.fileno()
+        if os.name != "nt" and stdin_fd is not None:
+            wake_r, wake_w = os.pipe()
+            os.set_blocking(wake_r, False)
+            os.set_blocking(wake_w, False)
 
         def watch_owner():
             while not finished.wait(0.25):
                 alive = parent.alive() if parent is not None else os.getppid() == parent_pid
                 paused = getattr(connection, "paused", 0) if connection is not None else 0
                 idle_expired = not in_op and paused == 0 and (time.monotonic() - last_activity >= SESSION_IDLE)
-                if stopped.is_set() or not alive or idle_expired:
-                    stopped.set()
-                    current = connection
-                    if current is not None:
-                        current.terminate()
-                    lines_queue.put(None)
+                if sigterm_received or stopped.is_set() or not alive or idle_expired:
+                    trigger_stop()
                     return
 
         def read_stdin():
+            pending = bytearray()
             try:
-                while not stopped.is_set():
-                    raw_line = sys.stdin.buffer.readline()
-                    if not raw_line:
+                while not stopped.is_set() and not sigterm_received:
+                    if stdin_fd is None:
+                        if stdin_buf is None:
+                            lines_queue.put(None)
+                            return
+                        raw_line = stdin_buf.readline()
+                        if not raw_line:
+                            lines_queue.put(None)
+                            return
+                        lines_queue.put(raw_line)
+                        continue
+                    if os.name != "nt":
+                        status = _wait_readable_posix(stdin_fd, wake_r)
+                        if status == "wake" or sigterm_received or stopped.is_set():
+                            if sigterm_received and not stopped.is_set():
+                                trigger_stop()
+                            return
+                        if status != "fd":
+                            continue
+                    elif win_pipe_status is not None:
+                        status = win_pipe_status(stdin_fd)
+                        if status < 0:
+                            if pending:
+                                lines_queue.put(bytes(pending))
+                                pending.clear()
+                            lines_queue.put(None)
+                            return
+                        if status == 0:
+                            if stopped.wait(0.02) or sigterm_received:
+                                if sigterm_received and not stopped.is_set():
+                                    trigger_stop()
+                                return
+                            continue
+                    try:
+                        chunk = os.read(stdin_fd, 4096)
+                    except (InterruptedError, BlockingIOError):
+                        continue
+                    if not chunk:
+                        if pending:
+                            lines_queue.put(bytes(pending))
+                            pending.clear()
                         lines_queue.put(None)
                         return
-                    lines_queue.put(raw_line)
+                    pending.extend(chunk)
+                    while True:
+                        nl = pending.find(b"\n")
+                        if nl < 0:
+                            break
+                        lines_queue.put(bytes(pending[:nl + 1]))
+                        del pending[:nl + 1]
+                if sigterm_received and not stopped.is_set():
+                    trigger_stop()
             except (OSError, ValueError):
                 lines_queue.put(None)
 
         if has_sigterm:
             def handle_sigterm(_signum, _frame):
-                stopped.set()
-                current = connection
-                if current is not None:
-                    current.terminate()
-                lines_queue.put(None)
+                nonlocal sigterm_received
+                sigterm_received = True
+                wake_reader()
             prev_sigterm = signal.signal(signal.SIGTERM, handle_sigterm)
 
         watcher = threading.Thread(target=watch_owner, daemon=True)
@@ -2080,7 +2236,7 @@ def stdio_session(args):
             started_at = time.monotonic()
 
             def on_progress(done, total):
-                if stopped.is_set():
+                if stopped.is_set() or sigterm_received:
                     return
                 elapsed = max(time.monotonic() - started_at, 0.001)
                 bps = int(done / elapsed) if done > 0 else 0
@@ -2108,7 +2264,7 @@ def stdio_session(args):
                     entered = conn.__enter__()
                     if entered is not None:
                         connection = entered
-                if stopped.is_set():
+                if stopped.is_set() or sigterm_received:
                     return None
                 if op == "list":
                     return connection.list(path)
@@ -2164,7 +2320,7 @@ def stdio_session(args):
         emit({"type": "ready"})
         last_activity = time.monotonic()
 
-        while not stopped.is_set():
+        while not stopped.is_set() and not sigterm_received:
             try:
                 raw_line = lines_queue.get(timeout=0.25)
             except queue.Empty:
@@ -2243,7 +2399,7 @@ def stdio_session(args):
             finally:
                 in_op = False
                 last_activity = time.monotonic()
-            if res is not None and not stopped.is_set():
+            if res is not None and not stopped.is_set() and not sigterm_received:
                 emit({"type": "result", "id": ident, "result": res})
         return None
     finally:
@@ -2252,8 +2408,20 @@ def stdio_session(args):
         if has_sigterm and prev_sigterm is not None:
             with contextlib.suppress(Exception):
                 signal.signal(signal.SIGTERM, prev_sigterm)
+        wake_reader()
         if watcher is not None:
             watcher.join(timeout=1.0)
+        if reader is not None:
+            reader.join(timeout=1.0)
+        both_stopped = (watcher is None or not watcher.is_alive()) and (reader is None or not reader.is_alive())
+        if wake_w is not None and both_stopped:
+            fd, wake_w = wake_w, None
+            with contextlib.suppress(OSError):
+                os.close(fd)
+        if wake_r is not None and (reader is None or not reader.is_alive()):
+            fd, wake_r = wake_r, None
+            with contextlib.suppress(OSError):
+                os.close(fd)
         if connection is not None:
             connection.close()
         if parent is not None:
