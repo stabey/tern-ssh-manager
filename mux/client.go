@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -244,6 +245,15 @@ func isDeadMasterError(msg string) bool {
 		strings.Contains(low, "daemon shutting down")
 }
 
+// A shell can report success on automatic logout. Tern closes successful
+// panes, so reserve a restartable exit for idle shells, never timed commands.
+func paneExitCode(code int, command string, idle time.Duration) int {
+	if code == 0 && idle >= 30*time.Second && strings.TrimSpace(command) == "" {
+		return 255
+	}
+	return code
+}
+
 func runAttachedSession(conn net.Conn, spec *Spec) (exitCode int, retryMaster bool, err error) {
 	cols, rows := getTermSize()
 	restore, _, rawErr := enterRawMode()
@@ -300,6 +310,9 @@ func runAttachedSession(conn net.Conn, spec *Spec) (exitCode int, retryMaster bo
 		return 1, false, fmt.Errorf("unexpected frame %d waiting for session ready", mt)
 	}
 
+	// Store monotonic offsets, not wall time. Zero covers a never-used pane.
+	started := time.Now()
+	var lastInput atomic.Int64
 	triggerReadinessNotification()
 
 	stopCh := make(chan struct{})
@@ -332,6 +345,7 @@ func runAttachedSession(conn net.Conn, spec *Spec) (exitCode int, retryMaster bo
 		for {
 			n, rErr := os.Stdin.Read(buf)
 			if n > 0 {
+				lastInput.Store(int64(time.Since(started)))
 				if wErr := writeFrameSafe(MsgStdinData, buf[:n]); wErr != nil {
 					return
 				}
@@ -369,7 +383,12 @@ func runAttachedSession(conn net.Conn, spec *Spec) (exitCode int, retryMaster bo
 			if err := json.Unmarshal(pl, &es); err != nil {
 				return 0, false, nil
 			}
-			return es.Code, false, nil
+			idle := time.Since(started) - time.Duration(lastInput.Load())
+			code := paneExitCode(es.Code, spec.Target.RemoteCommand, idle)
+			if code != es.Code {
+				fmt.Fprint(os.Stderr, "\r\nSSH shell exited after inactivity. Use Restart to reconnect.\r\n")
+			}
+			return code, false, nil
 		case MsgError:
 			var e ErrorMsg
 			_ = json.Unmarshal(pl, &e)

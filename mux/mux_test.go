@@ -811,6 +811,27 @@ func TestSpecParsingAndEndpointDeterminism(t *testing.T) {
 	}
 }
 
+func TestPaneExitCode(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		code    int
+		command string
+		idle    time.Duration
+		want    int
+	}{
+		{"manual exit", 0, "", time.Second, 0},
+		{"below threshold", 0, "", 30*time.Second - 1, 0},
+		{"idle shell", 0, "", 30 * time.Second, 255},
+		{"automatic logout", 0, "", 30 * time.Minute, 255},
+		{"remote command", 0, "sleep 60", time.Minute, 0},
+		{"remote failure", 42, "", time.Minute, 42},
+	} {
+		if got := paneExitCode(tc.code, tc.command, tc.idle); got != tc.want {
+			t.Errorf("%s: exit %d, want %d", tc.name, got, tc.want)
+		}
+	}
+}
+
 func TestColdConnectMultiplexReuseCheckExitAndReadiness(t *testing.T) {
 	srv := startTestSSHServer(t, func(s *testSSHServer) {
 		s.allowPassword = "pw-secret"

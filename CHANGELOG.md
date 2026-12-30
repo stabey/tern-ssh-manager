@@ -2,6 +2,10 @@
 
 ## Unreleased / 尚未发布
 
+## [v0.1.4](https://github.com/stabey/tern-ssh-manager/releases/tag/v0.1.4)
+
+- Windows `tsm-mux` keeps the pane and offers Restart when an interactive shell exits successfully after at least 30 seconds without input. Remote commands and SFTP are unaffected. / Windows `tsm-mux` 交互式 Shell 在至少 30 秒无输入后正常退出时保留窗格，可用 Restart 重连。远程命令和 SFTP 不受影响。
+
 ## [v0.1.3](https://github.com/stabey/tern-ssh-manager/releases/tag/v0.1.3)
 
 - Fix SFTP session cancellation and shutdown hangs, support jump hosts when local config paths contain spaces (such as macOS `Application Support`) or reference unimported `~/.ssh/config` aliases, and wrap Unix SSH launch commands safely for non-POSIX shells like `fish`. / 修复 SFTP 会话取消与退出卡死，支持本地配置路径含空格（如 macOS `Application Support`）及引用未导入 `~/.ssh/config` 跳板机别名时的连接，并兼容 `fish` 等非 POSIX Shell 的 SSH 启动引号转义。
