@@ -2,6 +2,10 @@
 
 ## Unreleased / 尚未发布
 
+## [v0.1.5](https://github.com/stabey/tern-ssh-manager/releases/tag/v0.1.5)
+
+- Improve Windows SSH pane recovery after a Tern daemon restart, including multiple windows and changed helper paths. / 改善 Windows 上 Tern 守护进程重启后的 SSH 窗格恢复，支持多窗口和复用组件路径变更。
+
 ## [v0.1.4](https://github.com/stabey/tern-ssh-manager/releases/tag/v0.1.4)
 
 - Windows `tsm-mux` keeps the pane and offers Restart when an interactive shell exits successfully after at least 30 seconds without input. Remote commands and SFTP are unaffected. / Windows `tsm-mux` 交互式 Shell 在至少 30 秒无输入后正常退出时保留窗格，可用 Restart 重连。远程命令和 SFTP 不受影响。

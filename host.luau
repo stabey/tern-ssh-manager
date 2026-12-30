@@ -109,6 +109,18 @@ local function refresh_chrome_and_book()
 	end
 end
 
+-- Restoring a window queues many spawn filters on the same VM. Keep pane
+-- enumeration and book rendering out of the gap between individual spawns.
+local spawn_refresh_pending = false
+local function schedule_spawn_refresh()
+	if spawn_refresh_pending then return end
+	spawn_refresh_pending = true
+	tern.timer(100, function()
+		spawn_refresh_pending = false
+		refresh_chrome_and_book()
+	end)
+end
+
 local function open_in_window(cx, url, window_key)
 	if not cx then return end
 	local wk = window_key
@@ -411,6 +423,11 @@ local function load_persisted_panes_sync()
 			end
 		end
 	end
+	if windows and pending_count > 0 then
+		-- Tern may restore only the EXE name. Populate the verified path
+		-- before the first spawn filter's 50 ms deadline, never from spec.program.
+		mux_manager.path()
+	end
 	if alive_count > 0 or pending_count > 0 then
 		diag.log("host", "loaded persisted panes: alive", alive_count, "pending restore", pending_count)
 	end
@@ -536,12 +553,15 @@ local function configure_spawn_for_profile(spec, pane: string, profile_id: strin
 	return spec, is_remote, window_key, resolved_askpass ~= "", "unix"
 end
 
-local function is_mux_respawn(spec): boolean
+local function is_mux_respawn(spec, pane: string): boolean
 	if not windows or type(spec.program) ~= "string" then return false end
 	local program = spec.program:gsub("/", "\\"):lower()
 	if program:match("[^\\]+$") ~= "tsm-mux.exe" then return false end
 	-- A persisted launch can reference a previous version or a removed EXE.
 	-- Its environment identifies the pane, never the executable to run.
+	-- A versioned helper path can change across updates. The saved pane
+	-- identifies the profile even when both args and alias were discarded.
+	if pending_daemon_restore[pane] then return true end
 	if spec.env and spec.env.SSH_MANAGER_ALIAS then return true end
 	if type(spec.args) == "table" and spec.args[1] == "connect" and spec.args[2] == "--spec"
 		and type(spec.args[3]) == "string" then
@@ -556,7 +576,7 @@ end
 -- here and launch the selected transport directly, without PowerShell.
 tern.on("spawn", function(spec)
 	local pane = spec.env and spec.env.TERN_PANE or "?"
-	if is_mux_respawn(spec) then
+	if is_mux_respawn(spec, pane) then
 		local respawn_alias = spec.env and spec.env.SSH_MANAGER_ALIAS
 		local respawn_id = if type(respawn_alias) == "string" and respawn_alias:match("^h%w+$") then respawn_alias:sub(2) else nil
 		if not respawn_id and type(spec.args) == "table" then
@@ -588,7 +608,7 @@ tern.on("spawn", function(spec)
 						end
 					end)
 				end
-				tern.timer(0, refresh_chrome_and_book)
+				schedule_spawn_refresh()
 				return updated
 			end
 		end
@@ -637,7 +657,7 @@ tern.on("spawn", function(spec)
 				diag.log("spawn", if launched[pane] then "RESPAWN pane" else "pane", pane,
 					if kind == "mux" then "mux launcher" else "fixed launcher", "alias=" .. alias, "mode=" .. mode)
 				record_pane_launch(pane, pid, mode, false, is_remote, win_key)
-				tern.timer(0, refresh_chrome_and_book)
+				schedule_spawn_refresh()
 				return updated
 			end
 			return nil
@@ -693,7 +713,7 @@ tern.on("spawn", function(spec)
 							end
 						end)
 					end
-					tern.timer(0, refresh_chrome_and_book)
+					schedule_spawn_refresh()
 					return updated
 				end
 			end
@@ -713,7 +733,7 @@ tern.on("spawn", function(spec)
 			launched[pane] = true
 			launched_modes[pane] = if conf_mode == "forward" then "forward" else "shell"
 		end
-		tern.timer(0, refresh_chrome_and_book)
+		schedule_spawn_refresh()
 		local modified = false
 		local base = shell_base(spec.program)
 		local has_cmd_flag = type(args) == "table" and #args >= 2 and type(args[#args - 1]) == "string"
@@ -758,7 +778,7 @@ tern.on("spawn", function(spec)
 						end
 					end)
 				end
-				tern.timer(0, refresh_chrome_and_book)
+				schedule_spawn_refresh()
 				return updated
 			end
 			restorable_panes[pane] = nil
