@@ -2,6 +2,26 @@
 
 ## Unreleased / 尚未发布
 
+## [v0.2.2](https://github.com/stabey/tern-ssh-manager/releases/tag/v0.2.2)
+
+### Added
+
+- **Right-click context menus with Close pane:** Right-clicking anywhere in the SSH Manager (host cards, list rows, or blank space) now opens a native context menu with quick connection, management, and **Close pane** actions. Right-clicking anywhere in the SFTP file browser—including file/folder rows, empty directories, and disconnected states—now also exposes **Close pane**, cleanly ending active SFTP sessions without leaving a dead pane behind.
+
+### Improved
+
+- **SFTP hidden dotfiles toggle (`.*`):** Restored a compact `.*` button beside the SFTP filter bar across narrow, compact, and wide layouts so hidden files can be toggled in one click, and added a direct **Show dotfiles** button inside the empty state whenever a directory contains only hidden files.
+
+---
+
+### 新增
+
+- **SSH 管理器与 SFTP 面板右键菜单及关闭窗格**：在 SSH 管理器的主机卡片、列表行或空白区域右键即可打开原生上下文菜单，快速执行连接、管理操作或直接**关闭窗格**；在 SFTP 文件浏览器的文件行、空目录或断开状态区域右键同样支持直接**关闭窗格**，自动结束活跃会话且不残留失效窗格。
+
+### 优化
+
+- **SFTP 隐藏文件开关（`.*`）**：在窄屏、中等和宽屏布局的筛选栏旁恢复了紧凑的 `.*` 快捷开关按钮，一键切换隐藏点文件显示；当目录中仅包含隐藏文件时，空状态提示区域新增直接可点击的**显示隐藏文件**按钮。
+
 ## [v0.2.1](https://github.com/stabey/tern-ssh-manager/releases/tag/v0.2.1)
 
 ### Fixed

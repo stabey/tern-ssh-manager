@@ -4,6 +4,7 @@ local view = kit.view()
 local draft, lastFocus, lastMode, lastLayer, selected
 local passwords = {}
 local fields = {}
+local fieldKeys = {}
 
 local function send_action(ui, ev, act)
 	ui.send(ev.key, if ev.shift then "shift-action" else "command", act)
@@ -115,6 +116,15 @@ local function draw(ui, parent, item, key, path, ctx)
 			props.on.dblclick = function(api, ev) send_action(api, ev, item.actions.dblclick) end
 		end
 	end
+	if item.contextMenu then
+		props.on = props.on or {}
+		props.on.contextmenu = function(api, ev)
+			if item.contextSelect then
+				api.send(ev.key, "command", item.contextSelect)
+			end
+			api.menu(ev.key, item.contextMenu, { x = ev.clientX, y = ev.clientY })
+		end
+	end
 	if item.drop then
 		props.on = props.on or {}
 		props.on.drop = function(api, ev) drop(api, ev, item, path) end
@@ -123,6 +133,7 @@ local function draw(ui, parent, item, key, path, ctx)
 	local el = kit.el(parent, key, tag, props)
 	if field then
 		ctx.fields[path] = el.key
+		ctx.fieldKeys[el.key] = true
 		if item.secret and fields[path] ~= el.key and passwords[item.secret] then
 			ui.field(el.key, passwords[item.secret].text)
 		end
@@ -152,19 +163,30 @@ local function render(ui, model)
 		table.clear(passwords)
 		table.clear(fields)
 	end
-	local ctx = { fields = {} }
+	local ctx = { fields = {}, fieldKeys = {} }
 	local rootKey, layerKey
 	view.render(ui, "", nil, function(root)
-		local book = kit.el(root, "book", "div", {
+		local book_props: { [string]: any } = {
 			class = "ssh-book", tabindex = "-1",
 			["data-role"] = if model.narrow then "ssh.narrow" else "ssh.main",
-		})
+		}
+		if type(model.paneMenu) == "table" and #model.paneMenu > 0 then
+			book_props.on = {
+				contextmenu = function(api, ev)
+					if model.layer then return end
+					if type(ev.target) == "string" and fieldKeys[ev.target] then return end
+					api.menu(ev.key, model.paneMenu, { x = ev.clientX, y = ev.clientY })
+				end,
+			}
+		end
+		local book = kit.el(root, "book", "div", book_props)
 		rootKey = book.key
 		draw(ui, book, model.main, "main:" .. tostring(model.draft or 0), "main", ctx)
 		draw(ui, book, model.dock, "dock", "dock", ctx)
 		if model.layer then layerKey = draw(ui, book, model.layer, "layer", "layer", ctx) end
 	end)
 	fields = ctx.fields
+	fieldKeys = ctx.fieldKeys
 	if lastMode ~= model.mode then
 		for _, chord in listKeys do
 			ui.shortcut(rootKey, chord, if model.mode == "list" then chord else nil)

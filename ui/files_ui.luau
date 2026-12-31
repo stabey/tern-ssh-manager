@@ -111,6 +111,8 @@ local function localize(ui, labels)
 	tooltip(ui, "root", T("ui.files.root"))
 	tooltip(ui, "copy-path", T("ui.files.copyCurrent"))
 	tooltip(ui, "mkdir", T("ui.files.mkdir"))
+	tooltip(ui, "toggle-hidden", T("ui.files.toggleHidden"))
+	tooltip(ui, "empty-show-hidden", T("ui.files.toggleHidden"))
 	tooltip(ui, "upload", T("ui.files.uploadTip"))
 	tooltip(ui, "more-actions", T("ui.files.moreActions"))
 	tooltip(ui, "clear-filter", T("ui.files.clearFilter"))
@@ -124,6 +126,7 @@ local function localize(ui, labels)
 	tooltip(ui, "insp-rename", T("ui.files.rename"))
 
 	ui.text("places-narrow:label", T("ui.files.places"))
+	ui.text("empty-show-hidden:label", T("ui.files.showHidden"))
 	ui.text("mkdir:label", T("ui.files.newFolderBtn"))
 	ui.text("upload:label", labels.upload)
 	ui.text("info-dock:label", T("ui.files.info"))
@@ -190,6 +193,7 @@ local function buildChrome(ui)
 	ui.shortcut("query", "up", "submit")
 	button(ui, "filter-box", "clear-filter", "x", nil, nil, "ghost mini-icon-btn")
 
+	button(ui, "bar-main", "toggle-hidden", nil, ".*", nil, "subtle-btn hidden-btn")
 	button(ui, "bar-main", "places-narrow", "pin", "", nil, "subtle-btn places-narrow-btn")
 	button(ui, "bar-main", "follow-terminal", "link", "", nil, "pill-btn follow-btn")
 	button(ui, "bar-main", "mkdir", "plus", "", nil, "subtle-btn mkdir-btn")
@@ -322,6 +326,8 @@ local function updateChrome(ui, m, prev)
 	disable(ui, "copy-path", not m.loaded)
 	disable(ui, "follow-terminal", not m.ready)
 	disable(ui, "mkdir", blocked)
+	disable(ui, "toggle-hidden", m.busy)
+	pressed(ui, "toggle-hidden", m.hidden)
 	disable(ui, "upload", blocked)
 	disable(ui, "more-actions", m.busy)
 
@@ -531,8 +537,26 @@ local function contextMenu(ui, ev, item)
 	if item.kind ~= "link" then add("Permissions…", T("ui.files.permissions"), "M") end
 	add("Delete…", T("ui.files.delete"), "X", true)
 	add("Copy path", T("ui.files.copyPath"))
+	table.insert(choices, "-")
+	add("close-pane", T("ui.closePane"))
 	menu = { kind = "row", revision = model.revision, id = item.id }
 	ui.menu(ev.key, choices, { x = ev.clientX, y = ev.clientY })
+end
+
+local function paneContextMenu(ui, ev)
+	local m = model
+	if not m then return end
+	local blocked = m.busy or not m.loaded
+	local choices = {
+		{ id = "refresh", label = T("ui.refresh"), keys = "F5", disabled = m.busy or not m.ready },
+		{ id = "mkdir", label = m.labels.mkdir, keys = "N", disabled = blocked },
+		{ id = "upload", label = T("ui.files.uploadFiles"), keys = "Ctrl/Cmd+U", disabled = blocked },
+		{ id = "toggle-hidden", label = if m.hidden then T("ui.files.hideHidden") else T("ui.files.showHidden"), keys = ".", disabled = blocked },
+		"-",
+		{ id = "close-pane", label = T("ui.closePane") },
+	}
+	menu = { kind = "pane" }
+	ui.menu("files", choices, { x = ev.clientX, y = ev.clientY })
 end
 
 local function quickBtn(ui, parent, key, icon, title)
@@ -635,7 +659,11 @@ local function updateRows(ui, m, prev)
 	end
 	rows = nextRows
 	show(ui, "empty", "empty", #m.rows == 0)
-	if #m.rows == 0 then ui.text("empty", m.empty) end
+	if #m.rows == 0 then
+		ui.text("empty-msg", m.empty)
+		show(ui, "empty-show-hidden", "btn subtle-btn empty-action", m.emptyHiddenOnly == true)
+		disable(ui, "empty-show-hidden", m.busy)
+	end
 	if reveal and rows[m.selected] then ui.scroll_into_view("row:" .. m.selected, "nearest") end
 	show(ui, "pages", "pages", m.pages > 1)
 	if m.pages > 1 then
@@ -745,6 +773,7 @@ end
 
 local function mount(ui, m)
 	node(ui, "files", "", "div", "files")
+	ui.bind("files", "contextmenu")
 	buildChrome(ui)
 
 	node(ui, "workspace", "files", "div", "workspace")
@@ -768,6 +797,8 @@ local function mount(ui, m)
 	node(ui, "col-actions-hdr", "header", "span", "col-actions-hdr")
 
 	node(ui, "empty", "main-pane", "div", "hidden")
+	node(ui, "empty-msg", "empty", "div", "empty-msg")
+	button(ui, "empty", "empty-show-hidden", nil, "", nil, "subtle-btn empty-action")
 	node(ui, "entries", "main-pane", "div", "entries")
 	ui.attr("entries", "tabindex", "0")
 	ui.attr("entries", "role", "listbox")
@@ -825,7 +856,9 @@ local function event(ui, ev)
 		local target = menu
 		menu = nil
 		if not target or ev.value == "" then return end
-		if target.kind == "toolbar" then
+		if ev.value == "close-pane" then
+			ui.send("close-pane", "action", "")
+		elseif target.kind == "toolbar" or target.kind == "pane" then
 			local action, arg = ev.value:match("^([^=]+)=(.*)$")
 			ui.send(action or ev.value, "action", arg or "")
 		elseif target.kind == "row" and target.revision == model.revision and rows[target.id] then
@@ -901,15 +934,28 @@ local function event(ui, ev)
 		elseif kind == "more" then
 			contextMenu(ui, ev, item)
 		end
+	elseif key == "files" and ev.ev == "contextmenu" then
+		if model and model.dialog then return end
+		if type(ev.target) == "string" then
+			if ev.target:sub(1, 4) == "row:" or ev.target:sub(1, 3) == "rq-" then return end
+			if ev.target == "query" or ev.target == "insp-chmod-input" then return end
+		end
+		paneContextMenu(ui, ev)
 	elseif key:sub(1, 4) == "row:" then
 		if type(ev.target) == "string" and ev.target:sub(1, 3) == "rq-" then return end
 		local id = key:sub(5)
 		local item = rows[tonumber(id)]
+		if ev.ev == "contextmenu" then
+			if model.busy or not item then
+				paneContextMenu(ui, ev)
+			else
+				contextMenu(ui, ev, item)
+			end
+			return
+		end
 		if model.busy or not item then return end
 		local toggle = ev.target == key .. ":mark" or ev.primary or ev.secondary
-		if ev.ev == "contextmenu" then
-			contextMenu(ui, ev, item)
-		elseif ev.ev == "dblclick" and not toggle and not ev.shift then
+		if ev.ev == "dblclick" and not toggle and not ev.shift then
 			ui.send("open-row", "action", id)
 		elseif ev.ev == "click" then
 			ui.focus("entries")
@@ -928,6 +974,9 @@ local function event(ui, ev)
 			return
 		elseif key == "info-dock" then
 			ui.send("toggle-inspector-dock", "action", "")
+			return
+		elseif key == "empty-show-hidden" then
+			ui.send("toggle-hidden", "action", "")
 			return
 		elseif key == "close-inspector-empty" then
 			ui.send("close-inspector", "action", "")

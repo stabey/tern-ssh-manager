@@ -152,6 +152,12 @@
 	font-size: 11.5px;
 }
 
+.btn.hidden-btn {
+	min-width: 28px;
+	padding: 0 7px;
+	font: 600 11.5px/16px var(--mono);
+}
+
 .btn[aria-pressed='true'] {
 	background: var(--accent-tint);
 	border-color: var(--accent-border);
@@ -814,7 +820,29 @@
 
 /* Empty & Limit Notices */
 
-.empty,
+.empty {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 10px;
+	padding: 24px 16px;
+	color: var(--t3);
+	font-size: 12px;
+	text-align: center;
+}
+
+.empty-msg {
+	max-width: 340px;
+	line-height: 1.45;
+}
+
+.empty-action {
+	height: 28px;
+	padding: 0 12px;
+	font-size: 12px;
+}
+
 .limit {
 	padding: 20px 14px;
 	color: var(--t3);
@@ -1347,6 +1375,7 @@
 	}
 	.chrome-bar {
 		flex-wrap: wrap;
+		gap: 5px;
 	}
 	.toggle-places-btn,
 	.toggle-inspector-btn,
@@ -1372,9 +1401,10 @@
 	}
 	.filter-box {
 		order: 3;
-		flex: 1 1 100px;
+		flex: 1 1 70px;
 		min-width: 0;
 	}
+	.btn.hidden-btn { order: 3; }
 	.btn.places-narrow-btn {
 		display: inline-flex;
 		order: 3;
@@ -1466,6 +1496,7 @@
 .hidden,
 .files > .hidden,
 .main-pane > .hidden,
+.empty > .hidden,
 .workspace > .hidden,
 .bar-row > .hidden,
 .inspector-pane > .hidden,

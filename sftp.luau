@@ -1421,6 +1421,15 @@ local function act(state: any, name: string, value: any, cx: any)
 		end
 		return
 	end
+	if name == "close-pane" then
+		stop(state)
+		sftp_session.stop_edits(state.pane)
+		panes[state.pane] = nil
+		if cx and cx.exit then
+			pcall(function() cx:exit(0) end)
+		end
+		return
+	end
 	if name == "cancel-op" or name == "cancel-batch" then
 		if state.batchQueue and state.modal == "overwrite" then close_modal(state, cx) end
 		if state.busy or state.batchQueue then cancel_op(state, cx) end
@@ -2058,6 +2067,7 @@ files = {
 			hostName = visible(host_name),
 			rows = rows, selected = state.row, kind = entry and entry.kind, revision = state.listRevision,
 			page = page + 1, pages = math.ceil(#shown / PAGE_SIZE), empty = empty_msg,
+			emptyHiddenOnly = state.filter == "" and state.loaded and #shown == 0 and hidden_dots > 0,
 			limit = if hidden_cap > 0 then F("ui.files.limit", { n = hidden_cap, limit = #state.entries }) else nil,
 			selection = count_text .. size_summary,
 			selectionWide = count_text .. size_summary .. (if host_name ~= "" then (" · " .. visible(host_name)) else ""),
@@ -2074,7 +2084,7 @@ files = {
 			error = state.error, notice = state.notice,
 			labels = {
 				cancel = L("sftp.cancel"), filter = L("ui.files.filterShort"), clear = L("sftp.clear"),
-				upload = L("sftp.upload"),
+				upload = L("sftp.upload"), mkdir = L("sftp.mkdirTitle"),
 				download = L("sftp.batchDownload"), delete = L("sftp.batchDelete"),
 				selectAll = L("sftp.selectAll"), clearSelection = L("sftp.clearSelection"),
 				shortcuts = { L("ui.files.open"), L("ui.files.dockRename"), L("sftp.dockPreview"), L("sftp.dockFilter") },

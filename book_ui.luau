@@ -1322,12 +1322,34 @@ function M.register(host_ctx: any)
 				table.insert(head_children, el("span", "ssh-tunnel-pill", nil, L("ui.book.tunnelPill")))
 			end
 
+			local card_menu: { any } = {
+				{ id = "go=" .. row_val, label = L("ui.connectBtn"), keys = "↵" },
+				{ id = "beside-row=" .. row_val, label = L("ui.beside"), keys = "b" },
+				{ id = "sftp-row=" .. row_val, label = L("ui.window.openSftp"), keys = "s" },
+			}
+			if has_forwards(profile) and tunnels.supported() then
+				table.insert(card_menu, {
+					id = "tunnel-row=" .. row_val,
+					label = if tun_running then L("ui.bgTunnelStop") else L("ui.bgTunnelStart"),
+					keys = "t",
+				})
+			end
+			table.insert(card_menu, "-")
+			table.insert(card_menu, { id = "edit-row=" .. row_val, label = L("ui.edit"), keys = "e" })
+			table.insert(card_menu, { id = "tools-row=" .. row_val, label = L("ui.book.inspect"), keys = "p" })
+			table.insert(card_menu, { id = "dup-row=" .. row_val, label = L("ui.duplicate"), keys = "d" })
+			table.insert(card_menu, { id = "delete-row=" .. row_val, label = L("ui.delete"), keys = "x", destructive = true })
+			table.insert(card_menu, "-")
+			table.insert(card_menu, { id = "close-pane", label = L("ui.closePane") })
+
 			return node("div", {
 				key = profile.id,
 				class = "ssh-card" .. (if is_selected then " selected" else ""),
 				selected = is_selected,
 				draggable = allow_drag,
 				dragAxis = drag_axis,
+				contextMenu = card_menu,
+				contextSelect = "pick-row=" .. row_val,
 			}, {
 				node("button", {
 					key = "main",
@@ -2345,6 +2367,16 @@ function M.register(host_ctx: any)
 		focus_id(state, ids[index])
 	end
 
+	local function select_row_value(state, value)
+		local row_str, id = tostring(value):match("^(%d+):(.+)$")
+		if row_str and id then
+			state.row = tonumber(row_str) or state.row
+			state.sel = id
+		elseif type(value) == "string" and value ~= "" then
+			state.sel = value
+		end
+	end
+
 	local function action(state, act, value, cx, mods, item, source_id)
 		-- The bundle sends a complete command; window events can supply a
 		-- separate value. Only split the first '=' so values remain intact.
@@ -2353,6 +2385,13 @@ function M.register(host_ctx: any)
 			if name then act, value = name, suffix end
 		end
 		set_active_cx(cx)
+		if act == "close-pane" then
+			stop_tools(state, cx)
+			if cx and cx.exit then
+				cx:exit(0)
+			end
+			return
+		end
 		if act == "window-ready" then
 			local kind, wk = tostring(value or ""):match("^(%a+):(.*)$")
 			local resolved_wk = if wk ~= nil then wk else (state.lastWindow or "")
@@ -2725,36 +2764,41 @@ function M.register(host_ctx: any)
 		elseif act == "fold" and value then
 			state.collapsed = state.collapsed or {}
 			state.collapsed[value] = not state.collapsed[value]
+		elseif act == "pick-row" and value then
+			select_row_value(state, value)
 		elseif act == "pick" and value then
-			local row_str, id = tostring(value):match("^(%d+):(.+)$")
-			if row_str and id then
-				state.row = tonumber(row_str) or state.row
-				state.sel = id
-			else
-				state.sel = value
-			end
+			select_row_value(state, value)
 			state.inspectorOpen = true
 			focus_id(state, "")
 		elseif act == "go" and value then
-			local row_str, id = tostring(value):match("^(%d+):(.+)$")
-			if row_str and id then
-				state.row = tonumber(row_str) or state.row
-				state.sel = id
-			else
-				state.sel = value
-			end
+			select_row_value(state, value)
 			local how = "tab"
 			for _, modifier in mods or {} do if modifier == "shift" then how = "beside" end end
 			open_selected(state, cx, "shell", how)
+		elseif act == "beside-row" and value then
+			select_row_value(state, value)
+			open_selected(state, cx, "shell", "beside")
 		elseif act == "sftp-row" and value then
-			local row_str, id = tostring(value):match("^(%d+):(.+)$")
-			if row_str and id then
-				state.row = tonumber(row_str) or state.row
-				state.sel = id
-			else
-				state.sel = value
-			end
+			select_row_value(state, value)
 			open_selected(state, cx, "sftp", "beside")
+		elseif act == "tunnel-row" and value then
+			select_row_value(state, value)
+			toggle_bg_tunnel(state, cx)
+		elseif act == "edit-row" and value then
+			select_row_value(state, value)
+			begin_edit(state, 1)
+		elseif act == "tools-row" and value then
+			select_row_value(state, value)
+			open_tools(state, cx)
+		elseif act == "dup-row" and value then
+			select_row_value(state, value)
+			begin_new(state, true)
+		elseif act == "delete-row" and value then
+			select_row_value(state, value)
+			if current(state) then
+				state.mode, state.focus = "delete", ""
+				focus_id(state, "")
+			end
 		elseif act == "connect" then open_selected(state, cx, "shell", "tab")
 		elseif act == "beside" then open_selected(state, cx, "shell", "beside")
 		elseif act == "below" then open_selected(state, cx, "shell", "below")
@@ -2929,10 +2973,28 @@ function M.register(host_ctx: any)
 			elseif hostkey_state.status_active then
 				clear_hostkey_status(cx)
 			end
+			local pane_menu = nil
+			if not layer then
+				if state.mode == "list" then
+					pane_menu = {
+						{ id = "new", label = L("ui.new"), keys = "n" },
+						{ id = "quick", label = L("ui.quick"), keys = "q" },
+						{ id = "refresh-book", label = L("ui.refresh") },
+						{ id = "import", label = L("ui.side.importFile"), keys = "i" },
+						"-",
+						{ id = "close-pane", label = L("ui.closePane") },
+					}
+				else
+					pane_menu = {
+						{ id = "close-pane", label = L("ui.closePane") },
+					}
+				end
+			end
 			return {
 				main = main, dock = dock, layer = layer, mode = state.mode,
 				narrow = cx.cols < 78, draft = if state.mode == "edit" then state.draftId else nil,
 				focusRequest = state.focusRequest, focusTarget = state.focusTarget,
+				paneMenu = pane_menu,
 			}
 		end,
 		key = function(state, key, cx)
