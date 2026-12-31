@@ -3,22 +3,36 @@
 local T = tern.i18n.t
 local M = { t = T }
 
--- Tern stores command labels at registration time. Replacing a row by ID
--- updates its title, but submitting its shortcuts again would append binds.
+-- Tern stores command labels and descriptions at registration time. Replacing a
+-- row by ID updates its title, description and default keys.
 local commands = {}
+
+local function apply_command(entry)
+	local def = entry.def
+	def.title = T(entry.titleKey)
+	if entry.descriptionKey then
+		def.description = T(entry.descriptionKey)
+	end
+	tern.command(def)
+end
+
 local function refresh_commands()
-	for key, def in commands do
-		def.title = T(key)
-		tern.command(def)
+	for _, entry in commands do
+		apply_command(entry)
 	end
 end
 
-function M.command(key, def)
+function M.command(key: string, def: { [string]: any }, descriptionKey: string?)
 	if not next(commands) then tern.on("locale", refresh_commands) end
-	def.title = T(key)
-	tern.command(def)
-	def.keys = nil
-	commands[key] = def
+	local desc_key = descriptionKey or def.descriptionKey
+	def.descriptionKey = nil
+	local entry = {
+		titleKey = key,
+		descriptionKey = if type(desc_key) == "string" and desc_key ~= "" then desc_key else nil,
+		def = def,
+	}
+	apply_command(entry)
+	commands[def.id] = entry
 end
 
 return M

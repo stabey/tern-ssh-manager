@@ -46,7 +46,7 @@ local function localized_fields(remote: boolean?): { any }
 			-- The host half has no keychain; on a remote host the password stays in
 			-- a private pending file there (see ssh.stage_secret).
 			hint = i18n.t(if remote then "ui.secretHintRemote" else "ui.secretHint")
-		elseif field.id ~= "agent" and field.id ~= "x11" and field.id ~= "color" then
+		elseif field.id ~= "agent" and field.id ~= "x11" and field.id ~= "color" and field.id ~= "icon" then
 			hint = L("h." .. field.id)
 		end
 		table.insert(out, {
@@ -124,6 +124,7 @@ function M.open(mode: string, id: string?, opts: any?)
 		fields = tern.json.array(),
 		values = {},
 		colors = store.colors,
+		icons = store.icons,
 		steps = tern.json.array(),
 		imports = tern.json.array(),
 		keys = tern.json.array(opts.keys or {}),
@@ -204,6 +205,8 @@ function M.open(mode: string, id: string?, opts: any?)
 			id = profile.id,
 			name = if profile.name ~= "" then profile.name else store.target(profile),
 			target = data.target or store.target(profile),
+			color = profile.color or "",
+			icon = store.resolve_icon(profile),
 			confirmConnect = profile.confirmConnect == true,
 			knownHostTarget = ssh.known_host_target(profile),
 		}

@@ -456,7 +456,7 @@ local function resolve_askpass_for_profile(profile_id: string, explicit: string?
 	return if tern.fs.exists(path) then path else ""
 end
 
-local function configure_spawn_for_profile(spec, pane: string, profile_id: string, mode: string, opts: { [string]: any }?)
+local function configure_spawn_for_profile(spec: SpawnSpec, pane: string, profile_id: string, mode: string, opts: { [string]: any }?): ((SpawnSpec | SpawnResult)?, boolean?, string?, boolean?, string?)
 	local profile, book = store.resolve(profile_id)
 	if not profile then
 		return nil
@@ -553,7 +553,7 @@ local function configure_spawn_for_profile(spec, pane: string, profile_id: strin
 	return spec, is_remote, window_key, resolved_askpass ~= "", "unix"
 end
 
-local function is_mux_respawn(spec, pane: string): boolean
+local function is_mux_respawn(spec: SpawnSpec, pane: string): boolean
 	if not windows or type(spec.program) ~= "string" then return false end
 	local program = spec.program:gsub("/", "\\"):lower()
 	if program:match("[^\\]+$") ~= "tsm-mux.exe" then return false end
@@ -574,7 +574,7 @@ end
 
 -- The window sends inert base64 through the shell command field. Decode it
 -- here and launch the selected transport directly, without PowerShell.
-tern.on("spawn", function(spec)
+tern.on("spawn", function(spec: SpawnSpec): (SpawnSpec | SpawnResult)?
 	local pane = spec.env and spec.env.TERN_PANE or "?"
 	if is_mux_respawn(spec, pane) then
 		local respawn_alias = spec.env and spec.env.SSH_MANAGER_ALIAS
@@ -789,13 +789,13 @@ tern.on("spawn", function(spec)
 	return nil
 end)
 
-tern.on("command_started", function(ev)
+tern.on("command_started", function(ev: CommandStartedEvent)
 	if type(ev) == "table" and ev.pane then
 		host_busy[tostring(ev.pane)] = true
 	end
 end)
 
-tern.on("command_finished", function(ev)
+tern.on("command_finished", function(ev: CommandFinishedEvent)
 	if type(ev) ~= "table" or not ev.pane then return end
 	local key = tostring(ev.pane)
 	host_busy[key] = nil
@@ -814,7 +814,7 @@ tern.on("command_finished", function(ev)
 	end
 end)
 
-tern.on("pane_exited", function(ev)
+tern.on("pane_exited", function(ev: PaneExitedEvent)
 	if type(ev) ~= "table" or not ev.pane then return end
 	ssh_tools.cancel(ev.pane)
 	local key = tostring(ev.pane)
@@ -1064,10 +1064,13 @@ local function light_profile_labels(): { [string]: string }
 end
 
 if tern.chrome and tern.chrome.widget then
-	local spec = {
-		icon = "terminal",
+	local active_widget_icon = "ssh-manager"
+	local spec: WidgetSpec = {
+		name = i18n.t("ui.extra.connections"),
+		description = i18n.t("ui.extra.activeSessions"),
+		icon = active_widget_icon,
 		styles = { "text" },
-		render = function(_pane)
+		render = function(_pane: StatusPaneInfo?): WidgetView?
 			if not active_widget_dirty then return active_widget_view end
 			active_widget_dirty = false
 			active_widget_view = nil
@@ -1094,7 +1097,7 @@ if tern.chrome and tern.chrome.widget then
 			if session_count == 0 then return nil end
 			active_widget_view = {
 				text = i18n.t("ui.extra.sessionCount", { n = session_count }),
-				icon = "terminal",
+				icon = active_widget_icon,
 				tone = "accent",
 				title = i18n.t("ui.extra.connections"),
 				card = card,
@@ -1106,13 +1109,19 @@ if tern.chrome and tern.chrome.widget then
 		active_widget_dirty = true
 		spec.name = i18n.t("ui.extra.connections")
 		spec.description = i18n.t("ui.extra.activeSessions")
-		pcall(tern.chrome.widget, "active", spec)
+		active_widget_icon = "ssh-manager"
+		spec.icon = active_widget_icon
+		if not pcall(tern.chrome.widget, "active", spec) then
+			active_widget_icon = "terminal"
+			spec.icon = active_widget_icon
+			pcall(tern.chrome.widget, "active", spec)
+		end
 	end
 	register_widget()
 	tern.on("locale", register_widget)
 end
 
-pcall(tern.on, "widget_action", function(ev: any, cx: any)
+pcall(tern.on, "widget_action", function(ev: WidgetActionEvent, cx: EffectCx)
 	if type(ev) ~= "table" or ev.widget ~= "active" or type(ev.row) ~= "string" then
 		return
 	end

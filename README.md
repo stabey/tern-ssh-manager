@@ -9,10 +9,11 @@ Manage SSH connections, open SFTP files and keep port forwards running in [Tern]
   <img src="docs/images/manager-en.png" alt="SSH Manager in Tern with grouped profiles and connection details">
 </picture>
 
-- **Find a server:** import selected hosts from `~/.ssh/config`, group profiles and search by name, user, address or port directly in Tern’s command palette.
-- **Open a workspace:** split a session into another login on the same server, or open several saved connections together in a grid.
-- **Work with files:** follow the terminal’s directory in an SFTP pane, preview or edit remote files and transfer folders in either direction.
-- **Reach private networks:** chain jump hosts, configure local, remote or SOCKS forwards and run reconnecting tunnels without keeping a shell open.
+- **Find and organize servers:** import selected hosts from `~/.ssh/config`, organize profiles with groups, tab-synced squircle icons (auto-derived or custom), Grid/List views, unified search/quick connect, and filter pills (`All`, `Recent`, `Live`, `Tunnels`).
+- **Open custom workspaces:** split a session into another login on the same server, or save and reopen multi-pane SSH split layouts with exact pane ratios preserved across resizes.
+- **Work with remote files:** browse in a narrow-first adaptive SFTP pane (collapsing to a clean 2-row split or expanding to a 3-column workspace with Places, borderless file rows, and a File Inspector featuring a visual 3×3 `chmod` matrix), follow the terminal’s directory, preview or edit files, and transfer folders in either direction.
+- **Monitor and reach private networks:** chain jump hosts with a visual route preview, configure local, remote or SOCKS forwards, run reconnecting background tunnels, and track live sessions, tunnels and transfers in a non-modal floating SSH Monitor.
+- **Native Tern integration:** custom SVG plugin icons, block-scoped commands with searchable **Settings → Keyboard** descriptions, vertical sidebar on desktop, and automatic phone drawer sidebar support on Tern 1.0.7+.
 
 ## Install
 
@@ -43,7 +44,7 @@ Run `tern plugin install ./tern-ssh-manager` if you extracted to `./tern-ssh-man
 2. Click **+** to save a profile, or run **Import SSH config** to preview hosts before importing. For a one-off session, run **SSH quick connect** and enter `user@host:2222`.
 3. Open the connection. Verify the host fingerprint with the server administrator before trusting it. Focus the SSH terminal and press `Ctrl+Alt+U` to open its SFTP pane.
 
-The UI follows Tern’s language setting (Simplified Chinese or English). With vertical tabs, `Ctrl+Shift+E` toggles the sidebar. With horizontal tabs, use **SSH: Open manager tab** for the standalone manager.
+The UI follows Tern’s language setting (Simplified Chinese or English). With vertical tabs, `Ctrl+Shift+E` toggles the sidebar (on Tern 1.0.7+ mobile clients, the sidebar panel also appears automatically inside the phone drawer). With horizontal tabs, use **SSH: Open manager tab** for the standalone manager, or run **SSH: Toggle floating monitor** for the non-modal session and tunnel HUD. Block-scoped commands for the SSH Manager and SFTP panes can be customized in **Settings → Keyboard**.
 
 ## Compatibility and optional components
 

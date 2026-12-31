@@ -1,0 +1,34 @@
+# Non-modal overlay.panel floating SSH monitor: mounts top-right, survives Escape,
+# supports collapse/expand, close, and clean re-open.
+size 1280 800
+ready
+tabs vertical
+wait 300
+
+# Mount floating monitor.
+plugins run plugin.ssh-manager.monitor
+expect-node ".plugin-mount[data-slot='overlay.panel'] .sm-root"
+shot monitor-open
+
+# Escape must NOT dismiss a non-modal overlay.panel.
+key Escape
+wait 200
+expect-node ".plugin-mount[data-slot='overlay.panel'] .sm-root"
+
+# Collapse and expand via header toggle.
+click ".plugin-mount[data-slot='overlay.panel'] .sm-hdr-acts button:first-child"
+expect-node ".plugin-mount[data-slot='overlay.panel'] .sm-root.is-collapsed"
+shot monitor-collapsed
+click ".plugin-mount[data-slot='overlay.panel'] .sm-hdr-acts button:first-child"
+wait 200
+expect-node ".plugin-mount[data-slot='overlay.panel'] .sm-root .sm-body"
+
+# Close via header close button and verify clean re-open via command.
+click ".plugin-mount[data-slot='overlay.panel'] .sm-hdr-acts button:last-child"
+wait 200
+plugins run plugin.ssh-manager.monitor
+expect-node ".plugin-mount[data-slot='overlay.panel'] .sm-root"
+
+# Leave persisted monitor_prefs closed so repeated/shared-data runs stay clean.
+click ".plugin-mount[data-slot='overlay.panel'] .sm-hdr-acts button:last-child"
+wait 200

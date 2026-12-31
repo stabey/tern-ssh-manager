@@ -2,6 +2,70 @@
 
 ## Unreleased / 尚未发布
 
+## [v0.2.0](https://github.com/stabey/tern-ssh-manager/releases/tag/v0.2.0)
+
+### Highlights
+
+- Redesigned the SSH Manager, sidebar, connection editor, and SFTP file browser to match Tern’s native visual language, featuring squircle host icons, adaptive layouts, and cohesive light and dark themes.
+- Upgraded to Tern 1.0.7 capabilities with custom plugin icons, a non-modal floating SSH Monitor, custom split workspaces with live ratio persistence, mobile drawer sidebar support, and block-scoped keyboard commands.
+
+### Added
+
+- **Custom and automatic profile icons:** Choose from 8 built-in host icons or use Auto mode to distinguish servers, jump hosts, and port-forwarding profiles across the manager, sidebar, editor, and floating monitor.
+- **Floating SSH Monitor:** Toggle a persistent, non-modal top-right HUD showing active SSH sessions, background tunnels (with quick Retry and Stop controls), and open SFTP panes without stealing terminal focus or dismissing on Escape.
+- **Custom split workspaces:** Save the current tab’s SSH split layout and exact pane ratios as a workspace, restore ratios when reopening, and persist manual divider resizes automatically.
+- **SFTP File Inspector and visual 3×3 permissions matrix:** Inspect selected remote files with quick actions, copyable paths, and clickable Owner/Group/Other `R/W/X` permission toggles synced live with octal mode input.
+- **SFTP Places sidebar:** Jump quickly between Home, Root, pinned Bookmarks, and recently visited remote directories.
+- **Phone drawer sidebar:** On Tern 1.0.7+, the SSH sidebar panel automatically appears inside the mobile drawer with touch-friendly spacing and controls.
+- **Block-scoped commands and keyboard descriptions:** Added dedicated commands for the SSH Manager and SFTP panes, custom SVG icons in the command palette and widgets, and localized descriptions searchable in **Settings → Keyboard**.
+
+### Improved
+
+- **SSH Manager and Sidebar V2:** Replaced left vertical color bars with squircle icon tiles synced to Tern tab colors, added a Grid/List view switcher, unified search and quick connect in the top bar, added `All / Recent / Live / Tunnels` filter pills, and introduced a slide-over Inspector displaying jump-host route chains and port forwards.
+- **Narrow-first adaptive SFTP browser:** Automatically adapts between a compact 2-row narrow split layout (with slide-over Places and Inspector drawers), a medium layout, and a full 3-column wide workspace as panes resize; replaced row dividers and permanent checkboxes with borderless rounded rows, hover quick actions, a floating batch bar, and a compact transfer progress capsule.
+- **Compact Connection Editor:** Streamlined the Add/Edit modal into a 2-column layout with an icon and tab-color picker, live squircle preview, modern toggle switches, and configured-section indicators.
+
+### Fixed
+
+- **Editor Escape protection:** Pressing Escape with unsaved edits now preserves the draft and asks for confirmation before discarding changes.
+- **Updates modal dismissal:** Closing the Updates dialog with Escape now resets its open state reliably and lets an active update finish cleanly in the background.
+
+### Compatibility
+
+- Requires **Tern 1.0.0 or later**. Features introduced in newer Tern versions—such as custom plugin icons, block-scoped commands, floating monitor panels, split-ratio restoration, and phone drawer sidebar mounting—activate automatically on Tern 1.0.2–1.0.7+ and degrade gracefully on earlier Tern 1.0.x builds.
+
+---
+
+### 亮点
+
+- 全面焕新 SSH 管理器、侧边栏、连接编辑器与 SFTP 文件浏览器的视觉体验，采用与 Tern 原生界面一致的圆角图标卡片、自适应布局以及深浅色主题体系。
+- 全面接入 Tern 1.0.7 新能力，支持自定义插件图标、非模态悬浮 SSH 监视器、可保存自定义分屏比例的工作区、移动端抽屉侧边栏以及窗格作用域快捷键命令。
+
+### 新增
+
+- **自定义与自动识别的连接图标**：支持从 8 款内置主机图标中自由选择，或保持「自动」模式，按连接属性自动区分普通服务器、跳板机与端口转发配置，并在管理器、侧边栏、编辑器与悬浮监视器中统一显示。
+- **悬浮 SSH 监视器**：在窗口右上角开关常驻的非模态监视面板，集中查看活跃 SSH 会话、后台隧道（支持一键重试与停止）以及已打开的 SFTP 窗格，不抢占终端输入，也不会被 Esc 误关。
+- **自定义分屏工作区**：支持直接保存当前标签页的 SSH 分屏结构与窗格比例，重新打开时精准还原比例，并在拖动分隔条调整大小后自动持久化保存。
+- **SFTP 文件检查器与可视化 3×3 权限矩阵**：查看所选远程文件的详细信息、一键复制路径与常用操作，并通过可点击的所有者/用户组/其他 `R/W/X` 开关与八进制权限输入框实时联动修改权限。
+- **SFTP 位置侧栏**：快速跳转主目录、根目录、收藏书签与近期访问的远程目录。
+- **移动端抽屉侧边栏**：在 Tern 1.0.7 及以上版本中，SSH 侧边栏面板会自动融入手机抽屉，并提供适合触控的布局与交互体验。
+- **窗格作用域命令与快捷键说明**：为 SSH 管理器与 SFTP 窗格新增专属命令，在命令面板与状态组件中展示自定义 SVG 图标，并为全部命令补充中英文说明，可在「设置 → 键盘」中检索与自定义快捷键。
+
+### 优化
+
+- **SSH 管理器与侧边栏 V2**：移除左侧竖条颜色标识，改用与 Tern 标签颜色联动的圆角图标徽章；新增网格/列表视图切换、顶部统一搜索与快速连接栏、`全部 / 最近 / 活跃 / 隧道` 筛选标签，以及可滑出查看跳板路由链与端口转发的右侧详情面板。
+- **窄屏优先的三档自适应 SFTP 浏览器**：随窗格宽度自动在窄分屏两行精简模式（支持滑出式位置/详情抽屉）、中等模式与宽屏三栏工作区之间切换；取消列表横线与常驻勾选列，改用无边框圆角行、悬停快捷操作、悬浮批量操作栏与紧凑传输进度条。
+- **更紧凑的连接编辑器**：采用两栏布局重构新建/编辑对话框，新增图标与标签颜色选择器、实时徽章预览、现代拨动开关及已配置分区的状态指示点。
+
+### 修复
+
+- **编辑器 Esc 防误丢保护**：存在未保存修改时按 Esc 不再直接丢失草稿，而是保留内容并弹出放弃确认提示。
+- **更新对话框关闭状态修复**：按 Esc 关闭更新对话框后能够正确重置打开状态，且正在进行的更新会继续在后台平稳完成。
+
+### 兼容性
+
+- 需要 **Tern 1.0.0 或更高版本**。自定义图标、窗格作用域命令、悬浮监视面板、分屏比例还原及手机抽屉侧边栏等新能力会在 Tern 1.0.2–1.0.7+ 自动启用，并在早期 Tern 1.0.x 版本上优雅降级。
+
 ## [v0.1.5](https://github.com/stabey/tern-ssh-manager/releases/tag/v0.1.5)
 
 - Improve Windows SSH pane recovery after a Tern daemon restart, including multiple windows and changed helper paths. / 改善 Windows 上 Tern 守护进程重启后的 SSH 窗格恢复，支持多窗口和复用组件路径变更。

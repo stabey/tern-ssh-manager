@@ -145,9 +145,18 @@ local function register_widget()
 	enabled = pcall(tern.chrome.widget, "transfers", {
 		name = T("ui.files.widget"),
 		description = T("ui.files.widgetDescription"),
+		icon = "sftp-files",
 		styles = { "ring", "bar", "text" },
 		render = function() return snapshot end,
 	})
+	if not enabled then
+		enabled = pcall(tern.chrome.widget, "transfers", {
+			name = T("ui.files.widget"),
+			description = T("ui.files.widgetDescription"),
+			styles = { "ring", "bar", "text" },
+			render = function() return snapshot end,
+		})
+	end
 end
 
 function M.register(format_size)
@@ -160,7 +169,7 @@ function M.register(format_size)
 		register_widget()
 		tern.chrome.refresh()
 	end)
-	tern.on("widget_action", function(ev)
+	tern.on("widget_action", function(ev: WidgetActionEvent)
 		if ev.widget ~= "transfers" then return false end
 		if ev.row == "pages" and (ev.act == "prev" or ev.act == "next") then
 			page += if ev.act == "next" then 1 else -1

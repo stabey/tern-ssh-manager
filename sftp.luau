@@ -33,14 +33,18 @@ local function visible(text)
 	return (text:gsub("\r", "\\r"):gsub("\n", "\\n"):gsub("\t", "\\t")
 		:gsub("\xE2\x80[\xAA-\xAE]", bidi):gsub("\xE2\x81[\xA6-\xA9]", bidi))
 end
-local function size_label(bytes)
-	if type(bytes) ~= "number" or bytes < 0 then return "—" end
-	if bytes < 1024 then return tostring(bytes) .. " B" end
+local function size_parts(bytes): (string, string)
+	if type(bytes) ~= "number" or bytes < 0 then return "—", "" end
+	if bytes < 1024 then return tostring(bytes), "B" end
 	for _, unit in { "KiB", "MiB", "GiB", "TiB" } do
 		bytes /= 1024
-		if bytes < 1024 or unit == "TiB" then return string.format("%.1f %s", bytes, unit) end
+		if bytes < 1024 or unit == "TiB" then return string.format("%.1f", bytes), unit end
 	end
-	return "—"
+	return "—", ""
+end
+local function size_label(bytes)
+	local num, unit = size_parts(bytes)
+	return if unit ~= "" then (num .. " " .. unit) else num
 end
 local function transfer_name(path: string?): string?
 	if not path then return nil end
@@ -65,17 +69,33 @@ local function mode_label(item)
 	end
 	return table.concat(chars)
 end
+local function octal_labels(mode): (string, string, number)
+	local num = tonumber(mode)
+	if not num or num <= 0 then return "—", "0000", 0 end
+	local masked = math.floor(num) % 4096
+	return string.format("%03o", masked % 512), string.format("%04o", masked), masked
+end
 local function time_label(epoch)
 	if type(epoch) ~= "number" or epoch <= 0 then return "—" end
 	local ok, formatted = pcall(os.date, "%Y-%m-%d %H:%M", math.floor(epoch))
 	return if ok and type(formatted) == "string" then formatted else "—"
 end
+local function short_time_label(epoch)
+	if type(epoch) ~= "number" or epoch <= 0 then return "—" end
+	local ok, formatted = pcall(os.date, "%b %d, %H:%M", math.floor(epoch))
+	return if ok and type(formatted) == "string" then formatted else "—"
+end
+local function full_time_label(epoch)
+	if type(epoch) ~= "number" or epoch <= 0 then return "—" end
+	local ok, formatted = pcall(os.date, "%b %d, %Y %H:%M", math.floor(epoch))
+	return if ok and type(formatted) == "string" then formatted else "—"
+end
 local FILE_ICONS = {
 	log = { "mi-log", "muted" }, out = { "mi-log", "muted" }, err = { "mi-log", "muted" },
 	cfg = { "mi-settings", "info" }, conf = { "mi-settings", "info" }, ini = { "mi-settings", "info" },
-	env = { "mi-settings", "info" }, service = { "mi-settings", "info" }, socket = { "mi-settings", "info" },
+	env = { "lock", "warning" }, service = { "mi-settings", "info" }, socket = { "mi-settings", "info" },
 	json = { "mi-json", "warning" }, jsonl = { "mi-json", "warning" },
-	yml = { "mi-yaml", "info" }, yaml = { "mi-yaml", "info" },
+	yml = { "mi-yaml", "live" }, yaml = { "mi-yaml", "live" },
 	toml = { "mi-toml", "info" },
 	md = { "mi-markdown", "info" }, markdown = { "mi-markdown", "info" }, txt = { "mi-document", "muted" },
 	py = { "mi-python", "accent" },
@@ -101,11 +121,27 @@ local FILE_ICONS = {
 	csv = { "mi-table", "success" }, tsv = { "mi-table", "success" },
 	lock = { "mi-lock", "muted" },
 }
+local KIND_NAMES = {
+	yml = "YAML", yaml = "YAML", json = "JSON", jsonl = "JSONL", toml = "TOML",
+	py = "Python", sh = "Shell", bash = "Shell", zsh = "Shell",
+	js = "JavaScript", mjs = "JavaScript", cjs = "JavaScript", jsx = "JSX",
+	ts = "TypeScript", tsx = "TSX", rs = "Rust", go = "Go",
+	lua = "Lua", luau = "Luau", rb = "Ruby", php = "PHP",
+	c = "C", h = "C Header", cpp = "C++", hpp = "C++ Header",
+	html = "HTML", htm = "HTML", css = "CSS", scss = "SCSS",
+	md = "Markdown", markdown = "Markdown", txt = "Text", log = "Log",
+	conf = "Config", cfg = "Config", ini = "Config", env = "Env",
+	zip = "Archive", tar = "Archive", gz = "Archive", tgz = "Archive", bz2 = "Archive", xz = "Archive", ["7z"] = "Archive",
+	png = "Image", jpg = "Image", jpeg = "Image", gif = "Image", webp = "Image", svg = "SVG",
+	pdf = "PDF", sql = "SQL", db = "Database", sqlite = "SQLite", csv = "CSV",
+	pem = "Key", key = "Key", pub = "Public Key", crt = "Certificate",
+}
 local function entry_icon(item)
 	if item.kind == "directory" then return "mi-folder", "accent" end
-	if item.link == true or item.kind == "link" then return "link", "warning" end
+	if item.link == true or item.kind == "link" then return "link", "muted" end
 	local lower = item.name:lower()
-	if lower == "dockerfile" or lower:match("^docker%-compose%.") then return "mi-docker", "info" end
+	if lower == ".env" or lower:match("^%.env%.") then return "lock", "warning" end
+	if lower == "dockerfile" then return "mi-docker", "info" end
 	if lower:match("^%.git") then return "mi-git", "warning" end
 	if lower == "authorized_keys" or lower == "known_hosts" or lower:match("^id_rsa") or lower:match("^id_ed25519") then
 		return "mi-key", "warning"
@@ -114,6 +150,16 @@ local function entry_icon(item)
 	local hit = ext and FILE_ICONS[ext]
 	if hit then return hit[1], hit[2] end
 	return "file", nil
+end
+local function entry_kind_label(item): string
+	if item.link == true or item.kind == "link" then return L("ui.files.kindLink") end
+	if item.kind == "directory" then return L("ui.files.kindFolder") end
+	local lower = item.name:lower()
+	if lower == ".env" or lower:match("^%.env%.") then return "Env" end
+	if lower == "dockerfile" then return "Docker" end
+	local ext = lower:match("%.([^.]+)$")
+	if ext and KIND_NAMES[ext] then return KIND_NAMES[ext] end
+	return L("ui.files.kindFile")
 end
 local function parent_path(path)
 	if path == "/" then return "/" end
@@ -138,7 +184,7 @@ local function redraw(state: any, cx: any)
 	if live(state) then cx:render(); cx:save() end
 end
 local function visible_entries(state: any)
-	local q = if state.filterOpen and state.filter ~= "" then state.filter:lower() else ""
+	local q = if state.filter ~= "" then state.filter:lower() else ""
 	local cached = state.visible
 	if cached and cached.query == q and cached.hidden == state.showHidden and cached.sort == state.sortBy then
 		return cached.rows
@@ -179,7 +225,7 @@ local function selected(state: any)
 	local entry = state.entries[state.row]
 	if not entry then return nil end
 	if not state.showHidden and entry.name:sub(1, 1) == "." then return nil end
-	if state.filterOpen and state.filter ~= "" and not entry.name:lower():find(state.filter:lower(), 1, true) then
+	if state.filter ~= "" and not entry.name:lower():find(state.filter:lower(), 1, true) then
 		return nil
 	end
 	return entry
@@ -254,13 +300,35 @@ local function prepare_entries(entries: { any })
 	for _, item in entries do
 		local is_dir = item.kind == "directory"
 		local icon, tone = entry_icon(item)
+		local octal, full_octal, mode_num = octal_labels(item.mode)
+		local s_num, s_unit = "—", ""
+		if not is_dir then s_num, s_unit = size_parts(item.size) end
 		item.visName = visible(item.name)
 		item.icon = icon
 		item.tone = tone
+		item.isHidden = item.name:sub(1, 1) == "."
 		item.modeText = mode_label(item)
+		item.octal = octal
+		item.fullOctal = full_octal
+		item.modeNum = mode_num
 		item.timeText = time_label(item.modified)
-		item.sizeText = if is_dir then "—" else size_label(item.size)
+		item.shortTime = short_time_label(item.modified)
+		item.fullTime = full_time_label(item.modified)
+		item.sizeNum = s_num
+		item.sizeUnit = s_unit
+		item.sizeText = if is_dir then "—" else (if s_unit ~= "" then (s_num .. " " .. s_unit) else s_num)
 	end
+end
+local function record_recent_dir(state: any, path: string?)
+	if type(path) ~= "string" or path == "" or path:sub(1, 1) ~= "/" then return end
+	state.recentDirs = state.recentDirs or {}
+	local next_list = { path }
+	for _, existing in state.recentDirs do
+		if existing ~= path and #next_list < 8 then
+			table.insert(next_list, existing)
+		end
+	end
+	state.recentDirs = next_list
 end
 local function valid_entries(entries)
 	if type(entries) ~= "table" then return false end
@@ -714,6 +782,9 @@ spawn = function(state: any, cx: any, python: { string }, operation: string, pat
 					end
 				end
 				state.raw = if type(data.raw) == "string" then data.raw else nil
+				if state.raw == nil then
+					record_recent_dir(state, data.path)
+				end
 				state.total = if type(data.total) == "number" then data.total else #data.entries
 				if want_path then
 					for index, entry in state.entries do
@@ -781,11 +852,17 @@ local function update_entry_stat(state: any, remote_path: string, new_size: numb
 			state.visible = nil
 			if type(new_size) == "number" then
 				item.size = new_size
-				item.sizeText = if item.kind == "directory" then "—" else size_label(new_size)
+				local s_num, s_unit = "—", ""
+				if item.kind ~= "directory" then s_num, s_unit = size_parts(new_size) end
+				item.sizeNum = s_num
+				item.sizeUnit = s_unit
+				item.sizeText = if item.kind == "directory" then "—" else (if s_unit ~= "" then (s_num .. " " .. s_unit) else s_num)
 			end
 			if type(new_mtime) == "number" then
 				item.modified = new_mtime
 				item.timeText = time_label(new_mtime)
+				item.shortTime = short_time_label(new_mtime)
+				item.fullTime = full_time_label(new_mtime)
 			end
 			break
 		end
@@ -1086,6 +1163,7 @@ end
 local function open_filter(state: any, _cx: any)
 	state.filterOpen = true
 	state.filterFocused = true
+	state.filterFocusRev = (state.filterFocusRev or 0) + 1
 end
 local function close_filter(state: any, _cx: any)
 	state.filter, state.filterCursor, state.filterOpen, state.filterFocused = "", 0, false, false
@@ -1512,12 +1590,109 @@ local function act(state: any, name: string, value: any, cx: any)
 			cx:copy(state.path)
 			state.notice = F("ui.files.copied", { path = visible(state.path) })
 		end
+	elseif name == "toggle-places-narrow" then
+		local is_open = state.overlayPanel == "places" or state.placesPref == true
+		if is_open then
+			state.overlayPanel = nil
+			if state.placesPref == true then state.placesPref = nil end
+		else
+			state.overlayPanel = "places"
+			if state.inspectorPref == true then state.inspectorPref = nil end
+		end
+	elseif name == "toggle-inspector-dock" then
+		local is_open = state.overlayPanel == "inspector" or state.inspectorPref == true
+		if is_open then
+			state.overlayPanel = nil
+			if state.inspectorPref == true then state.inspectorPref = nil end
+		else
+			state.overlayPanel = "inspector"
+			if state.placesPref == true then state.placesPref = nil end
+		end
+	elseif name == "toggle-places" then
+		local cols = tonumber(cx.cols) or 80
+		if state.overlayPanel == "places" or state.placesPref == true then
+			state.overlayPanel = nil
+			state.placesPref = false
+		elseif state.placesPref == false then
+			state.overlayPanel = nil
+			state.placesPref = true
+			if cols < 100 then state.inspectorPref = false end
+		else
+			-- Currently "auto": open on wide, closed on compact/narrow.
+			if cols >= 100 then
+				state.placesPref = false
+			else
+				state.placesPref = true
+				state.inspectorPref = false
+			end
+		end
+	elseif name == "toggle-inspector" then
+		local cols = tonumber(cx.cols) or 80
+		if state.overlayPanel == "inspector" or state.inspectorPref == true then
+			state.overlayPanel = nil
+			state.inspectorPref = false
+		elseif state.inspectorPref == false then
+			state.overlayPanel = nil
+			state.inspectorPref = true
+			if cols < 100 then state.placesPref = false end
+		else
+			if cols >= 100 then
+				state.inspectorPref = false
+			else
+				state.inspectorPref = true
+				state.placesPref = false
+			end
+		end
+	elseif name == "close-drawer" then
+		state.overlayPanel = nil
+		if state.placesPref == true then state.placesPref = nil end
+		if state.inspectorPref == true then state.inspectorPref = nil end
+	elseif name == "close-inspector" then
+		if state.overlayPanel == "inspector" then
+			state.overlayPanel = nil
+			if state.inspectorPref == true then state.inspectorPref = nil end
+		else
+			state.overlayPanel = nil
+			state.inspectorPref = false
+		end
+	elseif name == "close-places" then
+		if state.overlayPanel == "places" then
+			state.overlayPanel = nil
+			if state.placesPref == true then state.placesPref = nil end
+		else
+			state.overlayPanel = nil
+			state.placesPref = false
+		end
+	elseif name == "chmod-apply" then
+		local entry = selected(state)
+		if entry and entry.kind ~= "link" then
+			local mode_str = tostring(value or ""):gsub("^%s+", ""):gsub("%s+$", "")
+			if mode_str:match("^[0-7][0-7][0-7][0-7]?$") then
+				run(state, cx, "chmod", entry.path, nil, entry.raw, mode_str)
+			else
+				state.error = L("ui.files.invalidMode")
+			end
+		end
+	elseif name == "copy-selected-path" then
+		local target = selected(state)
+		if target then
+			cx:copy(target.path)
+			state.notice = F("ui.files.copied", { path = visible(target.path) })
+		end
 	elseif name == "toggle-bookmark" then
 		toggle_bookmark(state)
 	elseif name == "bookmark" then
 		local idx = tonumber(value)
 		local target = if idx and state.bookmarks then state.bookmarks[idx] else nil
 		if type(target) == "string" and target ~= "" then
+			state.overlayPanel = nil
+			run(state, cx, "list", target)
+		end
+	elseif name == "recent" then
+		local idx = tonumber(value)
+		local target = if idx and state.recentDirs then state.recentDirs[idx] else nil
+		if type(target) == "string" and target ~= "" then
+			state.overlayPanel = nil
 			run(state, cx, "list", target)
 		end
 	elseif name == "cd-terminal" then
@@ -1534,10 +1709,14 @@ local function act(state: any, name: string, value: any, cx: any)
 		end
 	elseif name == "cycle-sort" then
 		state.sortBy = if state.sortBy == "modified" then "size" elseif state.sortBy == "size" then "name" else "modified"
+	elseif name == "set-sort" then
+		if value == "name" or value == "modified" or value == "size" then
+			state.sortBy = value
+		end
 	elseif name == "goto" then
 		open_modal(state, "goto", cx)
 	elseif name == "toggle-filter" then
-		if state.filterOpen then close_filter(state, cx) else open_filter(state, cx) end
+		if state.filterFocused and state.filter ~= "" then close_filter(state, cx) else open_filter(state, cx) end
 	elseif name == "clear-filter" then
 		close_filter(state, cx)
 	elseif name == "toggle-hidden" then
@@ -1547,14 +1726,21 @@ local function act(state: any, name: string, value: any, cx: any)
 		open_modal(state, "mkdir", cx)
 	elseif name == "refresh" then run(state, cx, "list", state.path, nil, state.raw)
 	elseif name == "parent" then
+		state.overlayPanel = nil
 		if state.raw then run(state, cx, "list", parent_path(state.path), nil, state.raw .. RAW_PARENT)
 		else run(state, cx, "list", if parent_path(state.path) == "" then "/" else parent_path(state.path)) end
-	elseif name == "home" then run(state, cx, "list", ".")
+	elseif name == "home" then
+		state.overlayPanel = nil
+		run(state, cx, "list", ".")
 	elseif name == "root" then
+		state.overlayPanel = nil
 		if state.path ~= "/" or not state.loaded then run(state, cx, "list", "/") end
 	elseif name == "crumb" then
 		local path = crumb_path(state, value)
-		if path then run(state, cx, "list", path) end
+		if path then
+			state.overlayPanel = nil
+			run(state, cx, "list", path)
+		end
 	elseif name == "open" then open_selected(state, cx)
 	elseif name == "download" then download_selected(state, cx)
 	elseif (name == "upload" or name == "upload-folder") and state.loaded then
@@ -1654,12 +1840,24 @@ files = {
 		local restored_home = if same and type(restored.homePath) == "string" and restored.homePath:sub(1, 1) == "/"
 			then restored.homePath
 			else nil
+		local restored_recent = {}
+		if same and type(restored.recentDirs) == "table" then
+			for _, item in restored.recentDirs do
+				if type(item) == "string" and item:sub(1, 1) == "/" and #restored_recent < 8 then
+					table.insert(restored_recent, item)
+				end
+			end
+		end
 		local state: any = { pane = cx.pane, args = connection, path = initial_path,
 			initialFallback = (not same and connection[6] ~= ""),
 			followMode = restored_mode, pinnedPane = restored_pin, activeSourcePane = initial_src_pane,
 			homePath = restored_home, isSilentFollow = false, pendingFollow = nil,
 			lastFailedFollowPath = nil, lastShiftClick = false,
-			sortBy = sort_by, bookmarks = {}, lastWindow = nil, hasWindowPeer = (not same and connection[8] ~= ""), pendingEditConflict = nil,
+			sortBy = sort_by, bookmarks = {}, recentDirs = restored_recent,
+			placesPref = if same and type(restored.placesPref) == "boolean" then restored.placesPref else nil,
+			inspectorPref = if same and type(restored.inspectorPref) == "boolean" then restored.inspectorPref else nil,
+			overlayPanel = nil, filterFocusRev = 0,
+			lastWindow = nil, hasWindowPeer = (not same and connection[8] ~= ""), pendingEditConflict = nil,
 			entries = {}, row = 0, marked = {}, batchQueue = nil, loaded = false, ready = connection[3] ~= "" and connection[4] ~= "",
 			showHidden = restored.showHidden == true, modal = nil, draft = "", cursor = 0,
 			filter = "", filterCursor = 0, filterOpen = false, filterFocused = false,
@@ -1714,22 +1912,32 @@ files = {
 		local shown = visible_entries(state)
 		local page = if entry then math.floor((entry.position - 1) / PAGE_SIZE) else 0
 		local rows = tern.json.array({})
+		local total_bytes = 0
+		for _, pair in shown do
+			local it = pair.item
+			if it.kind == "file" and type(it.size) == "number" and it.size > 0 then
+				total_bytes += it.size
+			end
+		end
 		for i = page * PAGE_SIZE + 1, math.min(#shown, (page + 1) * PAGE_SIZE) do
 			local pair = shown[i]
 			local item = pair.item
 			table.insert(rows, {
 				id = pair.index, name = item.visName, kind = item.kind,
 				link = item.link == true or item.kind == "link",
+				hidden = item.isHidden == true,
 				target = if item.link_target and item.link_target ~= "" then visible(item.link_target) else nil,
 				icon = item.icon, tone = item.tone, mode = item.modeText,
-				modified = item.timeText, size = item.sizeText,
+				octal = item.octal,
+				modified = item.shortTime or item.timeText,
+				size = item.sizeText, sizeNum = item.sizeNum, sizeUnit = item.sizeUnit,
 				tail = type(item.size) == "number" and item.size > 524288,
 				marked = is_marked(state, item),
 			})
 		end
 		local hidden_cap = (state.total or #state.entries) - #state.entries
 		local hidden_dots = #state.entries - #shown
-		local empty_msg = if state.filterOpen and state.filter ~= "" then L("ui.files.noMatch")
+		local empty_msg = if state.filter ~= "" then L("ui.files.noMatch")
 			elseif state.loaded then
 			(if hidden_dots > 0 then F("ui.files.onlyHidden", { n = hidden_dots })
 				else L("ui.files.empty"))
@@ -1738,9 +1946,21 @@ files = {
 		local bookmarks = tern.json.array({})
 		for _, path in state.bookmarks do
 			table.insert(bookmarks, {
-				label = if #path <= 26 then visible(path) else "…/" .. bookmark_label(path),
+				label = bookmark_label(path),
+				sub = if #path <= 28 then visible(path) else "…/" .. bookmark_label(path),
 				title = F("ui.files.jump", { path = visible(path) }), active = path == state.path,
 			})
+		end
+		local recent = tern.json.array({})
+		for idx, path in (state.recentDirs or {}) do
+			if path ~= "/" and path ~= state.homePath and #recent < 6 then
+				table.insert(recent, {
+					index = idx,
+					label = if #path <= 24 then visible(path) else "…/" .. bookmark_label(path),
+					title = F("ui.files.jump", { path = visible(path) }),
+					active = path == state.path,
+				})
+			end
 		end
 		local sel_count, can_download = marked_count(state)
 		local progress
@@ -1762,6 +1982,8 @@ files = {
 				then string.format(" [%d/%d]", math.min(state.batchQueue.index, #state.batchQueue.items), #state.batchQueue.items)
 				else ""
 			local frac: number? = nil
+			local short_name = transfer_name(state.pending) or visible(state.pending)
+			local short_text = label .. batch_tag .. " " .. short_name
 			local progress_text = label .. batch_tag .. " · " .. visible(state.pending)
 			local p = state.progress
 			if type(p) == "table" and type(p.bytes) == "number" and type(p.total) == "number" then
@@ -1769,43 +1991,79 @@ files = {
 				if p.total > 0 then
 					frac = math.clamp(p.bytes / p.total, 0, 1)
 					local pct = math.clamp(math.floor(frac * 100 + 0.5), 0, 100)
+					short_text = string.format("%s%s %s · %d%%", label, batch_tag, short_name, pct)
 					progress_text = string.format("%s%s · %d%% · %s / %s%s · %s", label, batch_tag, pct, size_label(p.bytes), size_label(p.total), rate_str, visible(state.pending))
 				elseif p.bytes > 0 then
+					short_text = string.format("%s%s %s · %s", label, batch_tag, short_name, size_label(p.bytes))
 					progress_text = string.format("%s%s · %s (%s%s)", label, batch_tag, visible(state.pending), size_label(p.bytes), rate_str)
 				end
 			end
-			progress = { fraction = frac, label = progress_text }
+			progress = { fraction = frac, label = progress_text, shortLabel = short_text }
 		end
+		local host_name = if state.args[2] ~= "" then state.args[2] else state.args[4]
 		local count_text = if hidden_dots > 0 then F("ui.files.hiddenCount", { n = #shown, hidden = hidden_dots })
 			else F("ui.files.itemCount", { n = #shown })
-		local link_detail = if entry and type(entry.link_target) == "string" and entry.link_target ~= ""
-			then (" · → " .. visible(entry.link_target))
-			else ""
-		local detail = if entry then (entry.visName or visible(entry.name)) .. (if entry.kind == "link" then " · " .. L("ui.files.brokenLink") .. link_detail
-			elseif entry.link then " · " .. L(if entry.kind == "directory" then "ui.files.folderLink" else "ui.files.fileLink") .. link_detail
-			elseif entry.kind ~= "directory" and type(entry.size) == "number" then " · " .. (entry.sizeText or size_label(entry.size))
-			else "") else visible(state.path)
+		local size_summary = if total_bytes > 0 then (" · " .. size_label(total_bytes)) else ""
+		local cols = tonumber(cx.cols) or 80
+		local narrow = cols < 84
+		local wide = cols >= 100
+		local compact = not narrow and not wide
+		local places_state = if state.overlayPanel == "places" or state.placesPref == true then "open"
+			elseif state.placesPref == false then "closed"
+			else "auto"
+		local inspector_state = if state.overlayPanel == "inspector" or state.inspectorPref == true then "open"
+			elseif state.inspectorPref == false then "closed"
+			else "auto"
+		local places_open = places_state == "open" or (places_state == "auto" and wide)
+		local inspector_open = inspector_state == "open" or (inspector_state == "auto" and wide)
+		local inspector = nil
+		if entry then
+			inspector = {
+				id = state.row,
+				name = entry.visName or visible(entry.name),
+				path = visible(entry.path),
+				kind = entry.kind,
+				kindLabel = entry_kind_label(entry),
+				link = entry.link == true or entry.kind == "link",
+				target = if entry.link_target and entry.link_target ~= "" then visible(entry.link_target) else nil,
+				icon = entry.icon,
+				tone = entry.tone,
+				size = entry.sizeText or "—",
+				modified = entry.fullTime or entry.timeText or "—",
+				modeText = entry.modeText or "",
+				modeNum = entry.modeNum or 0,
+				octal = entry.octal or "—",
+				fullOctal = entry.fullOctal or "0000",
+			}
+		end
 		return {
 			locale = tern.i18n.locale(), ready = state.ready, loaded = state.loaded, busy = busy, progress = progress,
-			narrow = cx.cols < 64, compact = cx.cols < 84,
+			narrow = narrow, compact = compact, wide = wide,
+			placesState = places_state, inspectorState = inspector_state,
+			placesOpen = places_open, inspectorOpen = inspector_open,
+			hostName = visible(host_name),
 			rows = rows, selected = state.row, kind = entry and entry.kind, revision = state.listRevision,
 			page = page + 1, pages = math.ceil(#shown / PAGE_SIZE), empty = empty_msg,
 			limit = if hidden_cap > 0 then F("ui.files.limit", { n = hidden_cap, limit = #state.entries }) else nil,
-			selection = count_text .. " · " .. detail,
-			atRoot = state.path == "/", crumbs = breadcrumbs(state), bookmarks = bookmarks,
+			selection = count_text .. size_summary,
+			selectionWide = count_text .. size_summary .. (if host_name ~= "" then (" · " .. visible(host_name)) else ""),
+			atRoot = state.path == "/",
+			atHome = state.homePath ~= nil and state.path == state.homePath,
+			crumbs = breadcrumbs(state), bookmarks = bookmarks, recent = recent,
 			bookmarked = state.loaded and is_bookmarked(state, state.path),
 			follow = state.followMode, pinned = state.pinnedPane, sort = state.sortBy, hidden = state.showHidden,
-			filter = if state.filterOpen then state.filter else nil, filterFocused = state.filterFocused,
+			filter = state.filter, filterFocused = state.filterFocused, filterFocusRev = state.filterFocusRev or 0,
 			batch = if sel_count > 0 then F("sftp.batchSelected", { n = sel_count }) else nil,
 			canBatchDownload = can_download, allMarked = sel_count > 0 and sel_count == #shown,
+			inspector = inspector,
 			dialog = dialog_model(state), dialogRevision = state.dialogRevision,
 			error = state.error, notice = state.notice,
 			labels = {
-				cancel = L("sftp.cancel"), filter = L("sftp.filterPh"), clear = L("sftp.clear"),
+				cancel = L("sftp.cancel"), filter = L("ui.files.filterShort"), clear = L("sftp.clear"),
+				upload = L("sftp.upload"),
 				download = L("sftp.batchDownload"), delete = L("sftp.batchDelete"),
 				selectAll = L("sftp.selectAll"), clearSelection = L("sftp.clearSelection"),
-				shortcuts = { L("sftp.dockOpen"), L("sftp.dockEdit"), L("sftp.dockPreview"), L("sftp.dockSelect"),
-					L("sftp.dockFilter"), L("sftp.dockPerms"), L("sftp.dockBookmark"), L("sftp.dockFollow") },
+				shortcuts = { L("ui.files.open"), L("ui.files.dockRename"), L("sftp.dockPreview"), L("sftp.dockFilter") },
 			},
 		}
 	end,
@@ -1859,8 +2117,10 @@ files = {
 			return true
 		end
 		local shown = visible_entries(state)
-		if key.name == "escape" and state.filterOpen then
+		if key.name == "escape" and (state.filterOpen or state.filter ~= "") then
 			close_filter(state, cx); return true
+		elseif key.name == "escape" and state.overlayPanel ~= nil then
+			state.overlayPanel = nil; return true
 		elseif key.name == "escape" and marked_count(state) > 0 then
 			clear_marks(state); return true
 		elseif key.shift and not (key.alt or key.ctrl or key.meta) and (key.name == "up" or key.name == "down") then
@@ -1939,6 +2199,8 @@ files = {
 		elseif key.name == "delete" or (not (key.ctrl or key.meta or key.alt) and key.name == "x") then
 			if marked_count(state) > 0 then open_modal(state, "batch-delete", cx); return true
 			elseif selected(state) then open_modal(state, "delete", cx); return true end
+		elseif not (key.ctrl or key.meta or key.alt) and key.name == "i" then
+			act(state, "toggle-inspector", nil, cx); return true
 		elseif not (key.ctrl or key.meta or key.alt) and key.name == "." then
 			state.showHidden = not state.showHidden
 			clamp_selection(state); return true
@@ -1957,12 +2219,16 @@ files = {
 				ctrl = chord:sub(1, 5) == "ctrl+" or chord:sub(1, 4) == "cmd+",
 				alt = chord:sub(1, 4) == "alt+",
 			}, cx)
-		elseif ev.key == "query" and state.filterOpen and not state.modal then
+		elseif ev.key == "query" and not state.modal then
 			if ev.ev == "input" and not ev.value:find("[\r\n]") and #ev.value <= 255 then
 				state.filter, state.filterCursor = ev.value, text_edit.units(ev.value)
+				state.filterOpen = state.filter ~= "" or true
 				clamp_selection(state)
 			end
 			state.filterFocused = ev.ev ~= "blur" and ev.ev ~= "submit"
+			if not state.filterFocused and state.filter == "" then
+				state.filterOpen = false
+			end
 		elseif ev.key == "draft" and state.modal and (ev.ev == "input" or ev.ev == "submit") then
 			local limit = draft_limit(state.modal)
 			if ev.value:find("[\r\n]") or #ev.value > limit then
@@ -1990,6 +2256,9 @@ files = {
 			pinnedPane = state.pinnedPane,
 			activeSourcePane = state.activeSourcePane,
 			homePath = state.homePath,
+			recentDirs = state.recentDirs,
+			placesPref = state.placesPref,
+			inspectorPref = state.inspectorPref,
 		}
 	end,
 }

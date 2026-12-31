@@ -1,0 +1,134 @@
+# V2 visual & end-to-end test: create realistic profiles via the V2 Editor Modal
+# (icons, colors, groups, jump host, port forwards), then verify Sidebar V2,
+# SSH Manager Book V2 (Grid, List, Right Inspector w/ jump chain & forwards),
+# and populated Phone Drawer Sidebar V2.
+size 1380 860
+ready
+tabs vertical
+wait 300
+
+# --- Profile 1: bastion-eu (Production, purple, shield icon) ---
+plugins run plugin.ssh-manager.new
+expect-node ".plugin-mount[data-slot='overlay.modal'] .se-root"
+click ".se-page .se-grid-2:nth-child(1) .se-field:nth-child(1) input"
+type "bastion-eu"
+click ".se-page .se-grid-2:nth-child(1) .se-field:nth-child(2) input"
+type "Production"
+click ".se-page .se-grid-host .se-field:nth-child(1) input"
+type "bastion.eu.internal"
+click ".se-page .se-grid-2:nth-child(3) .se-field:nth-child(1) input"
+type "ops"
+click ".se-icon-picker button:nth-child(5)"
+click ".se-swatch[data-color='purple']"
+click ".se-actions .se-primary"
+wait 250
+
+# --- Profile 2: prod-db-replica (Production, yellow, database icon, local forward) ---
+plugins run plugin.ssh-manager.new
+expect-node ".plugin-mount[data-slot='overlay.modal'] .se-root"
+click ".se-page .se-grid-2:nth-child(1) .se-field:nth-child(1) input"
+type "prod-db-replica"
+click ".se-page .se-grid-2:nth-child(1) .se-field:nth-child(2) input"
+type "Production"
+click ".se-page .se-grid-host .se-field:nth-child(1) input"
+type "10.0.4.35"
+click ".se-page .se-grid-2:nth-child(3) .se-field:nth-child(1) input"
+type "postgres"
+click ".se-icon-picker button:nth-child(4)"
+click ".se-swatch[data-color='yellow']"
+click ".se-nav .se-tab:nth-child(4)"
+wait 100
+click ".se-page textarea"
+type "5432 10.0.4.35:5432"
+click ".se-actions .se-primary"
+wait 250
+
+# --- Profile 3: prod-api-01 (Production, green, terminal icon, jump + forward) ---
+plugins run plugin.ssh-manager.new
+expect-node ".plugin-mount[data-slot='overlay.modal'] .se-root"
+click ".se-page .se-grid-2:nth-child(1) .se-field:nth-child(1) input"
+type "prod-api-01"
+click ".se-page .se-grid-2:nth-child(1) .se-field:nth-child(2) input"
+type "Production"
+click ".se-page .se-grid-host .se-field:nth-child(1) input"
+type "10.0.4.21"
+click ".se-page .se-grid-2:nth-child(3) .se-field:nth-child(1) input"
+type "deploy"
+click ".se-page .se-grid-2:nth-child(3) .se-field:nth-child(2) input"
+type "/srv/app/current"
+click ".se-icon-picker button:nth-child(3)"
+click ".se-swatch[data-color='green']"
+click ".se-nav .se-tab:nth-child(3)"
+wait 100
+click ".se-page input"
+type "bastion-eu"
+click ".se-nav .se-tab:nth-child(4)"
+wait 100
+click ".se-page textarea"
+type "8080 localhost:80"
+click ".se-nav .se-tab:nth-child(1)"
+wait 150
+shot v2-editor-modal
+click ".se-actions .se-primary"
+wait 250
+
+# --- Profile 4: staging-web (Staging, neutral default color, Auto -> server) ---
+plugins run plugin.ssh-manager.new
+expect-node ".plugin-mount[data-slot='overlay.modal'] .se-root"
+click ".se-page .se-grid-2:nth-child(1) .se-field:nth-child(1) input"
+type "staging-web"
+click ".se-page .se-grid-2:nth-child(1) .se-field:nth-child(2) input"
+type "Staging"
+click ".se-page .se-grid-host .se-field:nth-child(1) input"
+type "192.168.50.12"
+click ".se-page .se-grid-2:nth-child(3) .se-field:nth-child(1) input"
+type "ubuntu"
+click ".se-actions .se-primary"
+wait 250
+
+# --- Profile 5: edge-tunnel (Staging, blue, Auto + forward -> auto-derives link icon) ---
+plugins run plugin.ssh-manager.new
+expect-node ".plugin-mount[data-slot='overlay.modal'] .se-root"
+click ".se-page .se-grid-2:nth-child(1) .se-field:nth-child(1) input"
+type "edge-tunnel"
+click ".se-page .se-grid-2:nth-child(1) .se-field:nth-child(2) input"
+type "Staging"
+click ".se-page .se-grid-host .se-field:nth-child(1) input"
+type "10.0.2.10"
+click ".se-page .se-grid-2:nth-child(3) .se-field:nth-child(1) input"
+type "root"
+click ".se-swatch[data-color='blue']"
+click ".se-nav .se-tab:nth-child(4)"
+wait 100
+click ".se-page textarea"
+type "9000 localhost:9000"
+click ".se-actions .se-primary"
+wait 300
+
+# --- Open SSH Manager Book V2 (Grid + populated Sidebar + Right Inspector) ---
+plugins run plugin.ssh-manager.book
+expect-node ".ssh-book .ssh-card"
+# Click prod-api-01 (3rd card in Production group) to open its Right Inspector with Route + Forwards.
+click ".ssh-book .ssh-card:nth-child(3) .ssh-card-main"
+wait 300
+expect-node ".ssh-book .ssh-insp-target"
+shot v2-book-grid-inspector
+
+# --- Toggle to List View ---
+click ".ssh-book .ssh-seg-btn:nth-child(2)"
+wait 250
+shot v2-book-list
+
+# --- Switch back to Grid View for clean persisted state ---
+click ".ssh-book .ssh-seg-btn:nth-child(1)"
+wait 200
+
+# --- Verify populated Phone Drawer Sidebar V2 ---
+size 390 844 3
+phone
+home-indicator 34
+wait 300
+click .ph-menu
+wait 500
+expect-node "aside#tn-drawer #tn-dw-panels .plugin-mount[data-plugin='ssh-manager'] .ssh-sb-squircle"
+shot v2-phone-sidebar-populated

@@ -5,6 +5,7 @@ local ssh = require("./ssh")
 local mux = require("./mux_manager")
 local ssh_tools = require("./ssh_tools")
 local editor = require("./editor")
+local diag = require("./diag")
 local i18n = require("./i18n")
 local T = i18n.t
 
@@ -234,10 +235,13 @@ function M.register(host_ctx: any)
 			port = tonumber(p.port) or 22,
 			target = store.target(p),
 			color = tostring(p.color or ""),
+			icon = tostring(p.icon or ""),
+			resolvedIcon = store.resolve_icon(p),
 			defaultPath = tostring(p.defaultPath or ""),
 			osc7Hook = p.osc7Hook == true,
 			confirmConnect = p.confirmConnect == true,
 			proxyJump = tostring(p.proxyJump or ""),
+			proxyCommand = tostring(p.proxyCommand or ""),
 			forwardCount = fwd_count,
 			searchText = editor.profile_search_text(p),
 			tunnelStatus = if tun then tun.status else "",
@@ -262,7 +266,18 @@ function M.register(host_ctx: any)
 		return "modal:" .. tostring(session_id or "0")
 	end
 
-	tern.on("message", function(ev: any, _cx: any)
+	local function rpc_peer_tag(ev: HostMessage): string
+		local parts = {}
+		if type(ev.client) == "number" then
+			table.insert(parts, "client=" .. tostring(ev.client))
+		end
+		if type(ev.window) == "string" and ev.window ~= "" then
+			table.insert(parts, "window=" .. ev.window)
+		end
+		return if #parts > 0 then table.concat(parts, " ") else "local"
+	end
+
+	tern.on("message", function(ev: HostMessage, _cx: EffectCx)
 		local data = if type(ev) == "table" then ev.data else nil
 		if type(data) ~= "table" or type(data.rpc) ~= "string" then
 			return nil
@@ -281,6 +296,7 @@ function M.register(host_ctx: any)
 				return { ok = ok, error = if ok then nil else "write" }
 			end
 			if type(data.source) ~= "string" then return { ok = false, error = "invalid_path" } end
+			diag.log("rpc", "mux_install", tostring(data.version or ""), rpc_peer_tag(ev))
 			mux.install(data.source, function(ok, reason)
 				ev:reply({ ok = ok, error = reason })
 			end)
@@ -477,6 +493,7 @@ function M.register(host_ctx: any)
 		elseif rpc == "remote_prepare_launch" then
 			local mode = if data.mode == "sftp" or data.mode == "forward" then data.mode else "shell"
 			local how = if data.how == "beside" or data.how == "below" then data.how else "tab"
+			diag.log("rpc", "prepare_launch", mode, tostring(data.id or ""), rpc_peer_tag(ev))
 			local profile, book, ephemeral = store.resolve(data.id)
 			if not profile then
 				return { ok = false, error = T("ui.form.profileGone") }
@@ -521,6 +538,8 @@ function M.register(host_ctx: any)
 								port = profile.port,
 								target = store.target(profile),
 								color = profile.color,
+								icon = tostring(profile.icon or ""),
+								resolvedIcon = store.resolve_icon(profile),
 								ephemeral = ephemeral == true,
 								config = config,
 								alias = ssh.alias(profile),
@@ -575,6 +594,8 @@ function M.register(host_ctx: any)
 								port = profile.port,
 								target = store.target(profile),
 								color = profile.color,
+								icon = tostring(profile.icon or ""),
+								resolvedIcon = store.resolve_icon(profile),
 								ephemeral = ephemeral == true,
 								command = command,
 								cwd = ssh.home() or "",
@@ -686,6 +707,7 @@ function M.register(host_ctx: any)
 			if type(id) ~= "string" or id == "" then
 				return { ok = false, error = i18n.t("ui.pick") }
 			end
+			diag.log("rpc", "tunnel_toggle", id, rpc_peer_tag(ev))
 			local existing = tunnels.get(id)
 			if existing and (existing.status == "active" or existing.status == "starting" or existing.status == "reconnecting") then
 				tunnels.stop(id)
@@ -863,6 +885,7 @@ function M.register(host_ctx: any)
 			return nil
 		end
 
+		diag.log("rpc", "unknown", rpc, rpc_peer_tag(ev))
 		return { ok = false, error = "Unknown SSH RPC: " .. rpc }
 	end)
 

@@ -4,6 +4,24 @@
 
 local T = tern.i18n.t
 
+local VALID_ICONS: { [string]: boolean } = {
+	server = true,
+	terminal = true,
+	database = true,
+	shield = true,
+	globe = true,
+	code = true,
+	lock = true,
+	link = true,
+}
+
+local function safe_icon(name: any): string
+	if type(name) == "string" and VALID_ICONS[name] then
+		return name
+	end
+	return "server"
+end
+
 type FlatRow = {
 	rowKey: string,
 	id: string,
@@ -23,6 +41,7 @@ local state = {
 		remoteHostName = "",
 		remoteNeedsOpen = false,
 		updateVersion = "",
+		isMobile = false,
 	},
 	query = "",
 	selectedId = "",
@@ -177,9 +196,6 @@ local function add_profile_row(ui: PaneUI, parent: string, scope: string, p: any
 
 	ui.el(row_key, parent, "div")
 	ui.classes(row_key, row_class_for(row_key, id, is_live or has_tun))
-	if type(p.color) == "string" and p.color ~= "" then
-		ui.attr(row_key, "data-color", p.color)
-	end
 	ui.attr(row_key, "tabindex", "-1")
 	ui.bind(row_key, "click")
 	ui.bind(row_key, "dblclick")
@@ -187,6 +203,14 @@ local function add_profile_row(ui: PaneUI, parent: string, scope: string, p: any
 	if draggable then
 		ui.drag(row_key, "profile:" .. id, { axis = "y" })
 	end
+
+	local ico_key = "rico:" .. scope .. ":" .. id
+	ui.el(ico_key, row_key, "span")
+	ui.classes(ico_key, "ssh-sb-squircle")
+	if type(p.color) == "string" and p.color ~= "" then
+		ui.attr(ico_key, "data-color", p.color)
+	end
+	ui.icon(ico_key, safe_icon(p.icon))
 
 	local main_key = "rmain:" .. scope .. ":" .. id
 	ui.el(main_key, row_key, "div")
@@ -244,6 +268,16 @@ local function add_profile_row(ui: PaneUI, parent: string, scope: string, p: any
 	ui.attr(sftp_key, "aria-label", sftp_label)
 	ui.icon(sftp_key, "folder")
 	ui.bind(sftp_key, "click")
+
+	local edit_key = "act-edit:" .. scope .. ":" .. id
+	ui.el(edit_key, acts_key, "button")
+	ui.classes(edit_key, "ssh-sb-rowbtn")
+	ui.attr(edit_key, "type", "button")
+	local edit_label = T("ui.edit")
+	ui.attr(edit_key, "title", edit_label)
+	ui.attr(edit_key, "aria-label", edit_label)
+	ui.icon(edit_key, "pen")
+	ui.bind(edit_key, "click")
 
 	local more_key = "act-more:" .. scope .. ":" .. id
 	ui.el(more_key, acts_key, "button")
@@ -463,7 +497,7 @@ local function list_unchanged(prev: any, next_m: any): boolean
 		local b = pb[i]
 		if type(b) ~= "table"
 			or a.id ~= b.id or a.name ~= b.name or a.group ~= b.group
-			or a.target ~= b.target or a.color ~= b.color
+			or a.target ~= b.target or a.color ~= b.color or a.icon ~= b.icon
 			or a.confirmConnect ~= b.confirmConnect or a.forwardCount ~= b.forwardCount
 			or a.liveCount ~= b.liveCount or a.tunnelStatus ~= b.tunnelStatus
 			or a.tunnelError ~= b.tunnelError or a.searchText ~= b.searchText then
@@ -648,8 +682,14 @@ local function resize(ui: PaneUI, delta: number)
 end
 
 local function apply_layout(ui: PaneUI, save: boolean)
-	ui.classes("root", if folded then "ssh-sb is-folded" else "ssh-sb")
-	resize(ui, if maximized then 0 else offset)
+	local mobile = state.model.isMobile == true
+	local root_cls = "ssh-sb"
+	if mobile then root_cls ..= " is-mobile" end
+	if folded then root_cls ..= " is-folded" end
+	ui.classes("root", root_cls)
+	if not mobile then
+		resize(ui, if maximized then 0 else offset)
+	end
 	ui.attr("hdr-left", "aria-expanded", tostring(not folded))
 	ui.attr("hdr-left", "title", if folded then T("ui.side.expand") else T("ui.side.collapse"))
 	ui.text("btn-size", if maximized and not folded then "↙" else "↗")
@@ -762,7 +802,7 @@ return {
 		ui.bind("btn-open", "click")
 
 		ui.el("btn-size", "hdr-actions", "button")
-		ui.classes("btn-size", "ssh-sb-iconbtn")
+		ui.classes("btn-size", "ssh-sb-iconbtn ssh-sb-size")
 		ui.attr("btn-size", "type", "button")
 		ui.bind("btn-size", "click")
 
@@ -834,6 +874,9 @@ return {
 			state.model = model
 		end
 		sync_chrome(ui)
+		if prev.isMobile ~= state.model.isMobile then
+			apply_layout(ui, false)
+		end
 		if prev.locale ~= state.model.locale then
 			localize_controls(ui)
 		elseif list_unchanged(prev, state.model) then
@@ -1090,6 +1133,12 @@ return {
 				return
 			end
 
+			local edit_id = key:match("^act%-edit:[^:]+:(.+)$")
+			if edit_id then
+				ui.send(edit_id, "edit", "")
+				return
+			end
+
 			local more_id = key:match("^act%-more:[^:]+:(.+)$")
 			if more_id then
 				local scope = key:match("^act%-more:([^:]+):")
@@ -1106,6 +1155,13 @@ return {
 			local _, row_id = parse_row_key(key)
 			if row_id then
 				if type(ev.target) == "string" and ev.target:sub(1, 4) == "act-" then
+					return
+				end
+				if state.model.isMobile and state.selectedRowKey == key then
+					local profile = state.profileById[row_id]
+					if profile then
+						trigger_connect(ui, profile, "shell", "tab")
+					end
 					return
 				end
 				apply_selection(ui, key, row_id, false)

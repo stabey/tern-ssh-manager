@@ -1,0 +1,10 @@
+# Phone drawer sidebar.panel mount (Tern 1.0.7+ live-moves sidebar.panel into #tn-drawer).
+size 390 844 3
+phone
+home-indicator 34
+tabs vertical
+ready
+click .ph-menu
+wait 600
+expect-node "aside#tn-drawer #tn-dw-panels .plugin-mount[data-plugin='ssh-manager'] .ssh-sb"
+shot phone-sidebar-drawer

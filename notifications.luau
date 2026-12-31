@@ -66,7 +66,8 @@ end
 
 i18n.command("ui.extra.notifications", {
 	id = "notifications",
-	icon = "terminal",
+	icon = "ssh-manager",
+	descriptionKey = "cmd.desc.notifications",
 	run = function(cx)
 		local mode = tern.kv.get(key) or "off"
 		local items = {

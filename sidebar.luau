@@ -5,8 +5,13 @@ local build, handle, is_available, fallback_toggle
 local current
 local want_open: boolean? = nil
 
+local function is_mobile_os(): boolean
+	local os_name = tern.runtime and tern.runtime.os
+	return os_name == "ios" or os_name == "android"
+end
+
 local function can_mount(cx): boolean
-	return cx ~= nil and tern.runtime.os ~= "ios" and (not is_available or is_available(cx))
+	return cx ~= nil and (is_mobile_os() or not is_available or is_available(cx))
 end
 
 local function same_rows(a, b)
@@ -148,7 +153,9 @@ end
 function M.register(buildModel, onEvent, checkAvailable, onFallbackToggle)
 	build, handle, is_available, fallback_toggle = buildModel, onEvent, checkAvailable, onFallbackToggle
 	i18n.command("ui.side.toggle", {
-		id = "sidebar", icon = "sidebar",
+		id = "sidebar",
+		icon = "ssh-sidebar",
+		descriptionKey = "cmd.desc.sidebar",
 		run = function(cx)
 			M.toggle(cx)
 		end,

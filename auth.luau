@@ -71,7 +71,10 @@ local function register_slot(token)
 	-- Hidden callbacks are never shown in the palette; don't register a
 	-- locale listener for each live authentication slot.
 	tern.command({
-		id = token, title = i18n.t("ui.extra.auth"),
+		id = token,
+		title = i18n.t("ui.extra.auth"),
+		description = i18n.t("cmd.desc.auth"),
+		icon = "ssh-manager",
 		available = function() return false end,
 		run = function(cx)
 			M.ready(token, cx)

@@ -11,6 +11,7 @@ local active_mount_id: string? = nil
 local active_dirty = false
 local active_request_replace: (() -> ())? = nil
 local active_refresh_locale: (() -> ())? = nil
+local active_stop_tools: ((any?) -> ())? = nil
 local pending_open: { mode: string, id: string?, opts: any }? = nil
 local active_troubleshoot: { hostId: any, session: string, timer: any }? = nil
 
@@ -34,6 +35,11 @@ end
 
 local function close_active(cx: any?)
 	stop_active_troubleshoot(cx)
+	if active_stop_tools then
+		local stopper = active_stop_tools
+		active_stop_tools = nil
+		stopper(cx)
+	end
 	active_dirty = false
 	active_request_replace = nil
 	active_refresh_locale = nil
@@ -66,36 +72,74 @@ local function collect(draft: any, ev: any)
 	end
 end
 
-local function mount_dialog(cx: any, mode: string, id: string?, opts: any, preloaded: any)
-	close_active(cx)
+local function collect_live_draft(live_draft: any, ev: any)
+	local act, value = tostring(ev.ev or ""), tostring(ev.value or "")
+	if act:sub(1, 6) == "field:" then
+		local fid = act:sub(7)
+		if fid ~= "" and fid ~= "password" then
+			live_draft.fields[fid] = value
+		end
+	elseif act == "secret" then
+		live_draft.hasPasswordSecret = (value == "1")
+	elseif act == "clear-password" then
+		live_draft.clearPassword = (value == "1")
+	elseif act == "section" then
+		live_draft.section = tonumber(value) or 1
+	elseif act == "steps-reset" then
+		live_draft.steps = {}
+	elseif act:sub(1, 5) == "step:" then
+		local sid = act:sub(6)
+		if sid ~= "" then
+			live_draft.steps = live_draft.steps or {}
+			table.insert(live_draft.steps, { id = sid, secret = (value == "1"), expect = "", send = "" })
+		end
+	elseif act:sub(1, 12) == "step-expect:" then
+		local sid = act:sub(13)
+		if type(live_draft.steps) == "table" and #live_draft.steps > 0 then
+			local row = live_draft.steps[#live_draft.steps]
+			if row and row.id == sid then row.expect = value end
+		end
+	elseif act:sub(1, 10) == "step-send:" then
+		local sid = act:sub(11)
+		if type(live_draft.steps) == "table" and #live_draft.steps > 0 then
+			local row = live_draft.steps[#live_draft.steps]
+			if row and row.id == sid and not row.secret then row.send = value end
+		end
+	elseif act == "step-secret" then
+		live_draft.hasStepSecret = (value == "1")
+	end
+end
+
+local mount_session
+
+mount_session = function(cx: any, mode: string, id: string?, opts: any, session: any, model: any, inspect_data: any, restore_draft: any, confirm_discard: boolean, fetch_keys: boolean)
 	local target_host = opts.host
 	local is_remote = target_host ~= nil and target_host.kind ~= "local"
 	local host_id = if is_remote then target_host.id else "local"
-
-	local open_opts = {
-		profile = preloaded and preloaded.profile or nil,
-		keys = preloaded and preloaded.keys or nil,
-		isWindows = preloaded and preloaded.isWindows or (not is_remote and tern.runtime.os == "windows"),
-		imports = preloaded and preloaded.found or nil,
-		importPreview = preloaded and preloaded.preview or nil,
-		importStats = preloaded and preloaded.stats or nil,
-		inspectData = preloaded and preloaded.inspectData or nil,
-		initialTab = opts.initialTab,
-		liveCount = opts.liveCount,
-		hostName = if is_remote then tostring(target_host.name or "") else "",
-		isRemote = is_remote,
-	}
-	local model, err, session = editor.open(mode, id, open_opts)
-	if err then
-		cx:toast("error", "SSH", err)
-		return
-	end
 
 	mount_seq += 1
 	local my_mount_id = "ssh-editor-" .. tostring(mount_seq)
 	local my_session_tag = tostring(mount_seq)
 	active_mount_id = my_mount_id
+	active_dirty = restore_draft ~= nil
 	local draft: { [string]: any } = { fields = {}, selected = {}, clearPassword = false }
+	-- In-memory non-secret draft mirror so host Escape dismissal (`closed("dismissed")`)
+	-- never silently loses unsaved edits. Secrets are never mirrored here.
+	local live_draft = if type(restore_draft) == "table" then {
+		fields = table.clone(restore_draft.fields or {}),
+		clearPassword = restore_draft.clearPassword == true,
+		steps = if type(restore_draft.steps) == "table" then restore_draft.steps else nil,
+		section = tonumber(restore_draft.section) or 1,
+		hasPasswordSecret = restore_draft.hasPasswordSecret == true,
+		hasStepSecret = restore_draft.hasStepSecret == true,
+	} else {
+		fields = {},
+		clearPassword = false,
+		steps = nil :: any,
+		section = 1,
+		hasPasswordSecret = false,
+		hasStepSecret = false,
+	}
 	-- A remote submit is in flight: ignore further submits (double click,
 	-- Ctrl+S then Ctrl+Enter) so the host does not save the profile twice.
 	local inflight = false
@@ -104,18 +148,38 @@ local function mount_dialog(cx: any, mode: string, id: string?, opts: any, prelo
 		return active_mount_id == my_mount_id
 	end
 
+	local function clear_oneshot()
+		-- One-shot UI directives: jump-to-field, auto-fill identity, replace-confirm,
+		-- and draft restoration must not re-fire on later background updates.
+		model.errorField = nil
+		model.autoFillIdentity = nil
+		model.confirmReplace = nil
+		model.confirmDiscard = nil
+		model.draftValues = nil
+		model.draftSteps = nil
+		model.draftClearPassword = nil
+		model.initialSection = nil
+		model.restoredHadSecret = nil
+	end
+
 	local function push_model()
 		if still_open() then
 			pcall(tern.ui.update, my_mount_id, model)
 		end
-		-- One-shot UI directives: jump-to-field, auto-fill identity, and replace-confirm
-		-- must not re-fire on later background updates (key list refresh, keygen start/end).
-		model.errorField = nil
-		model.autoFillIdentity = nil
-		model.confirmReplace = nil
+		clear_oneshot()
 	end
 
-	local inspect_data = open_opts.inspectData
+	active_stop_tools = function(stop_cx: any?)
+		if mode == "inspect" and type(model.tools) == "table" and tostring(model.tools.running or "") ~= "" then
+			model.tools.running = ""
+			if stop_cx and stop_cx.hosts then
+				pcall(function()
+					stop_cx.hosts:send(host_id, { rpc = "tools_stop", session = my_session_tag })
+				end)
+			end
+		end
+	end
+
 	active_refresh_locale = function()
 		-- A rejected draft (including any passwords) is never retained for
 		-- replay. Drop its stale validation banner; the next submit validates
@@ -130,6 +194,17 @@ local function mount_dialog(cx: any, mode: string, id: string?, opts: any, prelo
 			model.confirmReplace = true
 			push_model()
 		end
+	end
+
+	if type(restore_draft) == "table" then
+		model.draftValues = live_draft.fields
+		model.draftClearPassword = live_draft.clearPassword
+		if type(live_draft.steps) == "table" then
+			model.draftSteps = tern.json.array(live_draft.steps)
+		end
+		model.initialSection = live_draft.section
+		model.confirmDiscard = confirm_discard == true
+		model.restoredHadSecret = live_draft.hasPasswordSecret or live_draft.hasStepSecret
 	end
 
 	local function start_troubleshoot_poll()
@@ -398,17 +473,33 @@ local function mount_dialog(cx: any, mode: string, id: string?, opts: any, prelo
 		end
 	end
 
-	tern.ui.mount(my_mount_id, {
+	local ok_mount, mount_err = pcall(tern.ui.mount, my_mount_id, {
 		ui = "editor", slot = "overlay.modal", model = model,
 		closed = function(reason, message, fresh)
-			if active_mount_id == my_mount_id then
-				active_mount_id = nil
-				active_dirty = false
-				active_request_replace = nil
-				active_refresh_locale = nil
+			if active_mount_id ~= my_mount_id then return end
+			local was_dirty = active_dirty
+			local stopper = active_stop_tools
+			active_mount_id = nil
+			active_request_replace = nil
+			active_refresh_locale = nil
+			active_stop_tools = nil
+			stop_active_troubleshoot(fresh)
+			if stopper then stopper(fresh) end
+			-- Protect unsaved edits if the host dismissed the overlay.modal (e.g.
+			-- Escape while focus was outside the form or phone Back): reopen with
+			-- the preserved non-secret draft and ask before discarding.
+			local can_recover = (reason == "dismissed")
+				and was_dirty
+				and not inflight
+				and fresh ~= nil
+				and (mode == "new" or mode == "edit" or mode == "quick")
+			if can_recover then
 				pending_open = nil
-				stop_active_troubleshoot(fresh)
+				mount_session(fresh, mode, id, opts, session, model, inspect_data, live_draft, true, false)
+				return
 			end
+			active_dirty = false
+			pending_open = nil
 			if reason == "failed" and fresh then
 				fresh:toast("error", T("ui.form.dialog"), message)
 			end
@@ -420,6 +511,9 @@ local function mount_dialog(cx: any, mode: string, id: string?, opts: any, prelo
 				return
 			elseif ev.key == "inspect" then
 				handle_inspect_event(ev, fresh)
+				return
+			elseif ev.key == "draft" then
+				collect_live_draft(live_draft, ev)
 				return
 			elseif ev.key == "dirty" then
 				if ev.ev == "state" then
@@ -434,7 +528,7 @@ local function mount_dialog(cx: any, mode: string, id: string?, opts: any, prelo
 			end
 
 			local action = ev.ev
-			if action == "cancel" then
+			if action == "cancel" or action == "cancel-confirmed" then
 				close_active(fresh)
 				return
 			elseif action == "replace-confirmed" then
@@ -576,14 +670,52 @@ local function mount_dialog(cx: any, mode: string, id: string?, opts: any, prelo
 			end
 		end,
 	})
+	clear_oneshot()
+	if not ok_mount then
+		if active_mount_id == my_mount_id then
+			active_mount_id = nil
+			active_dirty = false
+			active_request_replace = nil
+			active_refresh_locale = nil
+			active_stop_tools = nil
+			pending_open = nil
+		end
+		if cx then cx:toast("error", T("ui.form.dialog"), tostring(mount_err or T("ui.form.dialog"))) end
+		return
+	end
 
-	if preloaded and preloaded.fetchKeys and cx.hosts then
+	if fetch_keys and cx.hosts then
 		cx.hosts:send("local", { rpc = "list_keys" }, { timeout_ms = 5000 }):next(function(res)
 			if not still_open() or type(res) ~= "table" or not res.ok or type(res.keys) ~= "table" then return end
 			model.keys = res.keys
 			push_model()
 		end)
 	end
+end
+
+local function mount_dialog(cx: any, mode: string, id: string?, opts: any, preloaded: any)
+	close_active(cx)
+	local target_host = opts.host
+	local is_remote = target_host ~= nil and target_host.kind ~= "local"
+	local open_opts = {
+		profile = preloaded and preloaded.profile or nil,
+		keys = preloaded and preloaded.keys or nil,
+		isWindows = preloaded and preloaded.isWindows or (not is_remote and tern.runtime.os == "windows"),
+		imports = preloaded and preloaded.found or nil,
+		importPreview = preloaded and preloaded.preview or nil,
+		importStats = preloaded and preloaded.stats or nil,
+		inspectData = preloaded and preloaded.inspectData or nil,
+		initialTab = opts.initialTab,
+		liveCount = opts.liveCount,
+		hostName = if is_remote then tostring(target_host.name or "") else "",
+		isRemote = is_remote,
+	}
+	local model, err, session = editor.open(mode, id, open_opts)
+	if err then
+		cx:toast("error", "SSH", err)
+		return
+	end
+	mount_session(cx, mode, id, opts, session, model, open_opts.inspectData, nil, false, preloaded and preloaded.fetchKeys == true)
 end
 
 function M.open(cx: any, mode: string, id: string?, opts: any)

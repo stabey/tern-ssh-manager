@@ -1,0 +1,44 @@
+# overlay.modal Escape & dirty-state hardening for Updates and Editor modals.
+size 1280 800
+ready
+wait 200
+
+# 1. Updates modal: Escape closes cleanly and re-opening never hits stale `opened` state.
+plugins run plugin.ssh-manager.updates
+expect-node ".plugin-mount[data-slot='overlay.modal'] .su-root"
+shot updates-modal
+key Escape
+wait 200
+plugins run plugin.ssh-manager.updates
+expect-node ".plugin-mount[data-slot='overlay.modal'] .su-root"
+key Escape
+wait 200
+
+# 2. Editor modal (clean): Escape dismisses immediately without prompt.
+plugins run plugin.ssh-manager.new
+expect-node ".plugin-mount[data-slot='overlay.modal'] .se-root"
+key Escape
+wait 200
+
+# 3. Editor modal (dirty): typing marks dirty; Escape shows ui.confirm discard dialog
+#    (with Tern 1.0.3+ message below title), Escape keeps editing, Discard closes cleanly.
+plugins run plugin.ssh-manager.new
+expect-node ".plugin-mount[data-slot='overlay.modal'] .se-root"
+click ".plugin-mount[data-slot='overlay.modal'] .se-root input"
+type "prod-web"
+wait 150
+key Escape
+expect-node ".mdl-layer.alert .mdl-alert .mdl-sub"
+shot editor-dirty-escape-confirm
+key Escape
+wait 150
+expect-node ".plugin-mount[data-slot='overlay.modal'] .se-root"
+key Escape
+expect-node ".mdl-layer.alert .mdl-go"
+click ".mdl-layer.alert .mdl-go"
+wait 200
+
+# Verify editor modal can be re-opened cleanly after discard.
+plugins run plugin.ssh-manager.new
+expect-node ".plugin-mount[data-slot='overlay.modal'] .se-root"
+key Escape

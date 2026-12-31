@@ -1,0 +1,23 @@
+# SSH Book & SFTP Files blocks open cleanly and expose block-scoped commands
+# (ssh-manager.book and ssh-manager.files) when focused.
+size 1280 800
+ready
+wait 200
+
+# Open SSH Book block and verify block-scoped commands in palette.
+plugins run plugin.ssh-manager.book
+expect-node ".ssh-book"
+palette "SSH Book"
+expect-node "#pal .tn-pl-item"
+shot book-block-commands
+key Escape
+wait 150
+
+# Open SFTP Files block and verify block-scoped commands in palette.
+palette "New SFTP files"
+key Enter
+expect-node ".files"
+palette "SFTP:"
+expect-node "#pal .tn-pl-item"
+shot sftp-block-commands
+key Escape

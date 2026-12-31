@@ -127,7 +127,12 @@ local editor = require("./editor")
 local quick_connect = require("./quick_connect")
 local notifications = require("./notifications")
 local sidebar = require("./sidebar")
+local monitor_panel = require("./monitor_panel")
 local dialogs = require("./dialogs")
+local function refresh_panels(cx)
+	sidebar.update(cx)
+	monitor_panel.update(cx)
+end
 local cached_local_book: any = nil
 local refresh_local_book
 local ensure_remote_host_synced
@@ -282,7 +287,7 @@ local function note_pane(cx, pane, id, mode, remote, name, host, target, launch_
 	if tern.chrome and tern.chrome.refresh then
 		pcall(tern.chrome.refresh)
 	end
-	tern.timer(0, function(fresh) sidebar.update(fresh) end)
+	tern.timer(0, function(fresh) refresh_panels(fresh) end)
 end
 
 local function prog_base(prog): string
@@ -632,7 +637,7 @@ local function reconcile_remote_panes(cx, host_id, book_pane, host_book_pane_str
 		connections.update(cx, nil, true)
 		pcall(tern.chrome.refresh)
 	end
-	if changed then sidebar.update(cx) end
+	if changed then refresh_panels(cx) end
 end
 
 local function hydrate_local_panes(cx)
@@ -708,7 +713,7 @@ local function hydrate_local_panes(cx)
 				connections.update(fresh2, nil, true)
 				pcall(tern.chrome.refresh)
 			end
-			if changed then sidebar.update(fresh2) end
+			if changed then refresh_panels(fresh2) end
 		end)
 		kv_slot.book = tern.kv.get("book")
 		kv_slot.ephemeral = tern.kv.get("ephemeral")
@@ -908,7 +913,7 @@ local function finish_open(cx, profile, mode, ephemeral, pane, launch_err, authe
 			if not ephemeral then
 				store.remember(id)
 				cached_local_book = store.load()
-				if fresh then sidebar.update(fresh) end
+				if fresh then refresh_panels(fresh) end
 			end
 		end)
 	end
@@ -1033,7 +1038,7 @@ local function open_files(cx, profile, config, askpass, how, ephemeral, local_up
 		else
 			store.remember(profile.id)
 			cached_local_book = store.load()
-			sidebar.update(fresh)
+			refresh_panels(fresh)
 		end
 	end)
 	-- The sixth argument carries the optional initial remote directory; the seventh carries an optional queued local file path.
@@ -1324,8 +1329,9 @@ local function find_book_pane_on_host(cx, host_id)
 end
 
 local function is_sidebar_available(cx): boolean
-	if tern.runtime.os == "ios" then
-		return false
+	local os_name = tern.runtime and tern.runtime.os
+	if os_name == "ios" or os_name == "android" then
+		return cx ~= nil
 	end
 	if not cx or not cx.settings then
 		return false
@@ -1440,7 +1446,7 @@ local function poll_local_tunnels(cx, force: boolean?)
 	if not cx or not cx.hosts or local_tunnel_polling then return end
 	local now = tern.now()
 	if not force then
-		if not sidebar.is_mounted() and next(local_tunnels) == nil and not notifications.tunnels_enabled() then return end
+		if not sidebar.is_mounted() and not monitor_panel.is_mounted() and next(local_tunnels) == nil and not notifications.tunnels_enabled() then return end
 		local gap = if next(local_tunnels) ~= nil then 1000 else 2500
 		if now - local_tunnel_poll_at < gap then return end
 	end
@@ -1463,7 +1469,7 @@ local function poll_local_tunnels(cx, force: boolean?)
 		notifications.tunnels(fresh, local_tunnels, next_map, "local", find_book_pane_on_host)
 		local_tunnels = next_map
 		if changed then
-			sidebar.update(fresh)
+			refresh_panels(fresh)
 		end
 	end)
 end
@@ -1626,7 +1632,7 @@ local function toggle_bg_tunnel(cx, target_host, id, on_done)
 					fresh:toast("error", L("ui.bgTunnel"), err_msg)
 				end
 			end
-			sidebar.update(fresh)
+			refresh_panels(fresh)
 			if is_remote then
 				ensure_remote_host_synced(fresh, target_host, true)
 			else
@@ -1851,7 +1857,8 @@ end
 
 i18n.command("cmd.open", {
 	id = "open",
-	icon = "terminal",
+	icon = "ssh-manager",
+	descriptionKey = "cmd.desc.open",
 	run = function(cx)
 		open_manager(cx, nil)
 	end,
@@ -1859,7 +1866,8 @@ i18n.command("cmd.open", {
 
 i18n.command("ui.window.openBook", {
 	id = "book",
-	icon = "terminal",
+	icon = "ssh-manager",
+	descriptionKey = "cmd.desc.book",
 	run = function(cx)
 		open_book_pane(cx, nil)
 	end,
@@ -1868,7 +1876,15 @@ i18n.command("ui.window.openBook", {
 -- Both plugin halves and other windows can change the book. Keep command labels
 -- current without doing disk IO in each palette row's 4 ms availability hook.
 local server_commands = {}
+local server_command_meta = {}
 local visible_servers = {}
+local function server_command_description(target_addr: string, group: string): string
+	if group ~= "" then
+		return F("cmd.desc.serverGrouped", { target = target_addr, group = group })
+	end
+	return F("cmd.desc.server", { target = target_addr })
+end
+
 local function sync_server_commands(book, h)
 	-- Only palette fields are needed. store.load normalizes every login step,
 	-- forwarding rule and option, and may write migrations back to disk.
@@ -1890,18 +1906,22 @@ local function sync_server_commands(book, h)
 					host = if type(profile.host) == "string" then profile.host else "",
 					port = tonumber(profile.port) or 22,
 				}
+				local target_addr = store.target(target)
+				if target.port == 22 then target_addr ..= ":22" end
 				local title = "SSH · "
 				if group ~= "" then title ..= group .. " · " end
 				if name ~= "" then title ..= name .. " · " end
-				title ..= store.target(target)
-				if target.port == 22 then title ..= ":22" end
+				title ..= target_addr
+				local description = server_command_description(target_addr, group)
 				visible[scoped] = title
+				server_command_meta[scoped] = { target = target_addr, group = group }
 				local registered = server_commands[scoped]
-				if not registered or registered.title ~= title then
+				if not registered or registered.title ~= title or registered.description ~= description then
 					local def = {
 						id = cmd_prefix .. id,
 						title = title,
-						icon = "terminal",
+						description = description,
+						icon = "ssh-manager",
 						group = server_group,
 						available = function() return visible_servers[scoped] ~= nil end,
 						run = function(cx)
@@ -1951,7 +1971,7 @@ ensure_remote_host_synced = function(cx, h, force_refresh: boolean?, min_gap_ms:
 			if not at or now < at then return end
 			rpc_reprobe_at[h.id] = now + RPC_REPROBE_MS
 		end
-		if not sidebar.is_mounted() and next(remote_tunnels[h.id] or {}) == nil and not notifications.tunnels_enabled() then return end
+		if not sidebar.is_mounted() and not monitor_panel.is_mounted() and next(remote_tunnels[h.id] or {}) == nil and not notifications.tunnels_enabled() then return end
 		if host_sync_attempts[h.id] and now - host_sync_attempts[h.id] < 3000 then return end
 	else
 		local gap = min_gap_ms or (if force_refresh then 300 else 2000)
@@ -1993,7 +2013,7 @@ ensure_remote_host_synced = function(cx, h, force_refresh: boolean?, min_gap_ms:
 			if cur and cur.id == target_host_id then
 				sync_server_commands({ profiles = res.profiles }, target_host_obj)
 			end
-			sidebar.update(fresh)
+			refresh_panels(fresh)
 			return
 		end
 		if remote_rpc_hosts[target_host_id] then
@@ -2025,12 +2045,12 @@ local function refresh_server_commands(cx)
 		if remote_books[h.id] == nil then
 			ensure_remote_host_synced(cx, h, false)
 			sync_server_commands({ profiles = {} }, h)
-			sidebar.update(cx)
+			refresh_panels(cx)
 			return
 		end
 		ensure_remote_host_synced(cx, h, false)
 		sync_server_commands({ profiles = remote_books[h.id] }, h)
-		sidebar.update(cx)
+		refresh_panels(cx)
 		return
 	end
 	poll_local_tunnels(cx, false)
@@ -2039,7 +2059,7 @@ local function refresh_server_commands(cx)
 		diag.leave(slot.stage)
 		sync_server_commands(slot.book, h)
 		cached_local_book = slot.book
-		if fresh then sidebar.update(fresh) end
+		if fresh then refresh_panels(fresh) end
 	end)
 	slot.stage = diag.enter("palette kv.get book")
 	slot.book = tern.kv.get("book")
@@ -2062,8 +2082,12 @@ tern.on("pane_created", function(ev, cx)
 			pane_host_map[ev.pane] = cur.id
 		end
 		send_window_ready(cx, ev.pane)
+		monitor_panel.update(cx)
 		tern.timer(80, function(fresh)
-			if fresh then send_window_ready(fresh, ev.pane) end
+			if fresh then
+				send_window_ready(fresh, ev.pane)
+				monitor_panel.update(fresh)
+			end
 		end)
 	end
 end)
@@ -2198,7 +2222,7 @@ tern.on("focus", function(ev, cx)
 		elseif h and h.kind == "local" and status_panes[tostring(ev.pane)] == nil then
 			maybe_hydrate_local_panes(2000)
 		end
-		sidebar.update(cx)
+		refresh_panels(cx)
 	end
 end)
 
@@ -2558,6 +2582,8 @@ hostkey_timer = tern.timer(0, watch_hostkeys)
 
 i18n.command("ui.window.verifyKey", {
 	id = "SSH_MANAGER_HOSTKEY_WAKE",
+	icon = "ssh-manager",
+	descriptionKey = "cmd.desc.verifyKey",
 	available = function() return false end,
 	run = function(_cx)
 		hostkey_wake_until = tern.now() + 60000
@@ -2575,14 +2601,15 @@ tern.on("window_start", function(cx)
 	announce_all_books(cx)
 	maybe_hydrate_local_panes(0)
 	tern.timer(600, function() maybe_hydrate_local_panes(0) end)
-	tern.timer(0, function(fresh) sidebar.update(fresh) end)
+	tern.timer(0, function(fresh) refresh_panels(fresh) end)
 end)
 
 -- Commands are not timers: diagnostics remain available while the timer hook
 -- is temporarily paused. The host's log is one small file.
 i18n.command("cmd.diag", {
 	id = "diagnostics",
-	icon = "terminal",
+	icon = "ssh-manager",
+	descriptionKey = "cmd.desc.diag",
 	run = function(cx)
 		local ok, host = pcall(tern.fs.read, diag.host_log_path(), 65536)
 		local body = if ok and type(host) == "string" then host else "(no host log yet)"
@@ -2598,6 +2625,7 @@ i18n.command("cmd.diag", {
 i18n.command("ui.window.new", {
 	id = "new",
 	icon = "plus",
+	descriptionKey = "cmd.desc.new",
 	run = function(cx)
 		open_manager(cx, "new")
 	end,
@@ -2605,13 +2633,15 @@ i18n.command("ui.window.new", {
 
 i18n.command("cmd.quick", {
 	id = "quick",
-	icon = "terminal",
+	icon = "ssh-manager",
+	descriptionKey = "cmd.desc.quick",
 	run = prompt_quick,
 })
 
 i18n.command("ui.window.quickSave", {
 	id = "quick-form",
-	icon = "terminal",
+	icon = "ssh-manager",
+	descriptionKey = "cmd.desc.quickSave",
 	run = function(cx)
 		open_manager(cx, "quick")
 	end,
@@ -2620,6 +2650,7 @@ i18n.command("ui.window.quickSave", {
 i18n.command("cmd.import", {
 	id = "import",
 	icon = "file",
+	descriptionKey = "cmd.desc.import",
 	run = function(cx)
 		open_manager(cx, "import")
 	end,
@@ -2659,6 +2690,7 @@ end
 i18n.command("cmd.export", {
 	id = "export",
 	icon = "copy",
+	descriptionKey = "cmd.desc.export",
 	run = export_config,
 })
 
@@ -2716,9 +2748,115 @@ end
 
 i18n.command("cmd.sftpPick", {
 	id = "sftp-pick",
-	icon = "folder",
+	icon = "sftp-files",
+	descriptionKey = "cmd.desc.sftpPick",
 	run = function(cx)
 		pick_server_sftp(cx, nil)
+	end,
+})
+
+local function focused_block_pane(cx, kind: string): number?
+	if not cx or not cx.session then return nil end
+	local pane = cx.session:focused()
+	if not pane then return nil end
+	local info = cx.session:pane(pane)
+	if info and info.block == kind and info.exited == nil and not info.error then
+		return pane
+	end
+	return nil
+end
+
+-- Block-scoped commands (Tern 1.0.2+): shown in the palette and customizable in
+-- Settings › Keyboard for each block without conflicting with built-in pane keys.
+-- `available` preserves the same scoping on older Tern releases that ignore `block`.
+i18n.command("cmd.book.new", {
+	id = "book-new",
+	icon = "plus",
+	block = "ssh-manager.book",
+	descriptionKey = "cmd.desc.bookNew",
+	available = function(cx) return focused_block_pane(cx, "ssh-manager.book") ~= nil end,
+	run = function(cx)
+		local pane = focused_block_pane(cx, "ssh-manager.book")
+		if pane then send_pane(cx, pane, "new") end
+	end,
+})
+
+i18n.command("cmd.book.quick", {
+	id = "book-quick",
+	icon = "ssh-manager",
+	block = "ssh-manager.book",
+	descriptionKey = "cmd.desc.bookQuick",
+	available = function(cx) return focused_block_pane(cx, "ssh-manager.book") ~= nil end,
+	run = function(cx)
+		local pane = focused_block_pane(cx, "ssh-manager.book")
+		if pane then send_pane(cx, pane, "quick") end
+	end,
+})
+
+i18n.command("cmd.book.refresh", {
+	id = "book-refresh",
+	icon = "ssh-manager",
+	block = "ssh-manager.book",
+	descriptionKey = "cmd.desc.bookRefresh",
+	available = function(cx) return focused_block_pane(cx, "ssh-manager.book") ~= nil end,
+	run = function(cx)
+		local pane = focused_block_pane(cx, "ssh-manager.book")
+		if not pane then return end
+		local h = host_of_pane(cx, pane)
+		if not h or h.kind == "local" then
+			refresh_local_book(cx)
+		else
+			send_pane(cx, pane, "refresh-book")
+			ensure_remote_host_synced(cx, h, true)
+		end
+	end,
+})
+
+i18n.command("cmd.files.refresh", {
+	id = "files-refresh",
+	icon = "sftp-files",
+	block = "ssh-manager.files",
+	descriptionKey = "cmd.desc.filesRefresh",
+	available = function(cx) return focused_block_pane(cx, "ssh-manager.files") ~= nil end,
+	run = function(cx)
+		local pane = focused_block_pane(cx, "ssh-manager.files")
+		if pane then send_pane(cx, pane, "refresh") end
+	end,
+})
+
+i18n.command("cmd.files.mkdir", {
+	id = "files-mkdir",
+	icon = "sftp-files",
+	block = "ssh-manager.files",
+	descriptionKey = "cmd.desc.filesMkdir",
+	available = function(cx) return focused_block_pane(cx, "ssh-manager.files") ~= nil end,
+	run = function(cx)
+		local pane = focused_block_pane(cx, "ssh-manager.files")
+		if pane then send_pane(cx, pane, "mkdir") end
+	end,
+})
+
+i18n.command("cmd.files.upload", {
+	id = "files-upload",
+	icon = "sftp-files",
+	block = "ssh-manager.files",
+	descriptionKey = "cmd.desc.filesUpload",
+	available = function(cx) return focused_block_pane(cx, "ssh-manager.files") ~= nil end,
+	run = function(cx)
+		local pane = focused_block_pane(cx, "ssh-manager.files")
+		if pane then send_pane(cx, pane, "upload") end
+	end,
+})
+
+i18n.command("cmd.files.filter", {
+	id = "files-filter",
+	icon = "sftp-files",
+	block = "ssh-manager.files",
+	descriptionKey = "cmd.desc.filesFilter",
+	available = function(cx) return focused_block_pane(cx, "ssh-manager.files") ~= nil end,
+	run = function(cx)
+		local pane = focused_block_pane(cx, "ssh-manager.files")
+		if pane then send_pane(cx, pane, "toggle-filter") end
 	end,
 })
 
@@ -2844,6 +2982,22 @@ require("./workspaces").register({
 	end,
 	finish = bind_terminal,
 	sync = ensure_remote_host_synced,
+	profile_for_pane = function(cx, host, pane)
+		if not host or type(pane) ~= "number" then return nil end
+		local entry = status_panes[tostring(pane)]
+		if type(entry) ~= "table" or entry.mode ~= "shell" or type(entry.id) ~= "string" or entry.id == "" then
+			return nil
+		end
+		if host.kind == "local" then
+			if entry.remote then return nil end
+		else
+			if not entry.remote or entry.remote.hostId ~= host.id or entry.remote.ephemeral then
+				return nil
+			end
+		end
+		if host.id and not pane_on_host(cx, pane, host.id) then return nil end
+		return entry.id
+	end,
 })
 
 if tern.files and tern.files.button then
@@ -3192,6 +3346,7 @@ tern.route.link(function(link, route_cx)
 			return handle_follow(route_cx, link, source, id)
 		elseif mode == "transfer" then
 			notifications.transfer(link.pane, id)
+			tern.timer(0, function(fresh) if fresh then monitor_panel.update(fresh) end end)
 		end
 		return { handled = true }
 	end
@@ -3272,7 +3427,7 @@ tern.route.link(function(link, route_cx)
 						host_book_str or (cached and cached.hostBookPane or nil),
 						if has_active then data.active else (cached and cached.active or nil)
 					)
-					if has_profiles then sidebar.update(cx) end
+					if has_profiles then refresh_panels(cx) end
 				end)
 			end
 		end
@@ -3368,7 +3523,8 @@ end, copy_cmd_for_host)
 
 i18n.command("ui.window.sessionSftp", {
 	id = "files",
-	icon = "folder",
+	icon = "sftp-files",
+	descriptionKey = "cmd.desc.sessionSftp",
 	keys = { "ctrl+alt+u" },
 	available = function(cx) return focused_profile(cx) ~= nil end,
 	run = function(cx)
@@ -3387,8 +3543,9 @@ tern.chrome.status(function(pane)
 end)
 
 if tern.chrome and tern.chrome.widget then
+	local widget_icon = "ssh-manager"
 	local widget = {
-		icon = "terminal",
+		icon = widget_icon,
 		styles = { "text" },
 		render = function(pane)
 			if not pane or pane.pane == nil then
@@ -3411,7 +3568,7 @@ if tern.chrome and tern.chrome.widget then
 				else label
 			return {
 				text = label,
-				icon = "terminal",
+				icon = widget_icon,
 				tone = "accent",
 				title = L("ui.window.widgetHint"),
 				command = "plugin.ssh-manager.files",
@@ -3434,7 +3591,12 @@ if tern.chrome and tern.chrome.widget then
 	localized(function()
 		widget.name = L("ui.window.widgetName")
 		widget.description = L("ui.window.widgetDescription")
-		pcall(tern.chrome.widget, "session", widget)
+		widget.icon = widget_icon
+		if not pcall(tern.chrome.widget, "session", widget) and widget_icon ~= "terminal" then
+			widget_icon = "terminal"
+			widget.icon = widget_icon
+			pcall(tern.chrome.widget, "session", widget)
+		end
 	end)
 end
 
@@ -3483,6 +3645,7 @@ tern.on("pane_closed", function(ev, cx)
 	if type(ev) ~= "table" then return end
 	pane_host_map[ev.pane] = nil
 	window_panes.closed(ev.pane)
+	local was_sftp = sftp_panes[ev.pane] ~= nil
 	sftp_panes[ev.pane] = nil
 	for sp_pane, meta in sftp_panes do
 		if type(meta) == "table" and meta.pinnedPane == ev.pane then
@@ -3506,7 +3669,10 @@ tern.on("pane_closed", function(ev, cx)
 	login.cancel(ev.pane)
 	auth.close(ev.pane)
 	local context = status_panes[tostring(ev.pane)]
-	if context == nil then return end
+	if context == nil then
+		if was_sftp or monitor_panel.is_mounted() then monitor_panel.update(cx) end
+		return
+	end
 	diag.log("close", "pane", ev.pane)
 	status_panes[tostring(ev.pane)] = nil
 	connections.update(cx, nil, true)
@@ -3514,10 +3680,10 @@ tern.on("pane_closed", function(ev, cx)
 		pcall(tern.chrome.refresh)
 	end
 	if type(context) ~= "table" or context.remote or not store.peek_ephemeral(context.id) then
-		sidebar.update(cx)
+		refresh_panels(cx)
 		return
 	end
-	sidebar.update(cx)
+	refresh_panels(cx)
 	for _, other in status_panes do
 		if type(other) == "table" and not other.remote and other.id == context.id then return end
 	end
@@ -3710,6 +3876,7 @@ local function build_sidebar_model(cx)
 						group = tostring(p.group or ""),
 						target = if type(p.target) == "string" and p.target ~= "" then p.target else store.target(p),
 						color = tostring(p.color or ""),
+						icon = if type(p.resolvedIcon) == "string" and p.resolvedIcon ~= "" then p.resolvedIcon else store.resolve_icon(p),
 						confirmConnect = p.confirmConnect == true,
 						forwardCount = tonumber(p.forwardCount) or 0,
 						liveCount = counts[p.id] or 0,
@@ -3753,6 +3920,7 @@ local function build_sidebar_model(cx)
 					group = tostring(p.group or ""),
 					target = store.target(p),
 					color = tostring(p.color or ""),
+					icon = store.resolve_icon(p),
 					confirmConnect = p.confirmConnect == true,
 					forwardCount = fwd_count,
 					liveCount = counts[p.id] or 0,
@@ -3784,6 +3952,7 @@ local function build_sidebar_model(cx)
 		remoteRpc = is_remote and remote_rpc_hosts[h.id] == true,
 		remoteHostName = if is_remote and type(h.name) == "string" then h.name else "",
 		remoteNeedsOpen = remote_needs_open,
+		isMobile = tern.runtime ~= nil and (tern.runtime.os == "ios" or tern.runtime.os == "android"),
 	}
 end
 
@@ -3792,7 +3961,231 @@ refresh_local_book = function(cx)
 	cached_local_book = book
 	sync_server_commands(book, cx.hosts:current())
 	notify_local_book_refresh(cx)
-	sidebar.update(cx)
+	refresh_panels(cx)
+end
+
+local function format_tunnel_forwards(tun: any, prof: any): string
+	local parts = {}
+	if type(tun) == "table" and type(tun.forwards) == "table" and #tun.forwards > 0 then
+		for i, fwd in tun.forwards do
+			if i > 3 then
+				table.insert(parts, "…")
+				break
+			end
+			if type(fwd) == "table" then
+				local kind = tostring(fwd.kind or "")
+				local addr = tostring(fwd.address or "")
+				local tgt = tostring(fwd.target or "")
+				if kind == "local" then
+					table.insert(parts, "L " .. (if tgt ~= "" then (addr .. "→" .. tgt) else addr))
+				elseif kind == "remote" then
+					table.insert(parts, "R " .. (if tgt ~= "" then (addr .. "→" .. tgt) else addr))
+				elseif kind == "dynamic" then
+					table.insert(parts, "D " .. addr)
+				elseif addr ~= "" then
+					table.insert(parts, addr)
+				end
+			elseif type(fwd) == "string" and fwd ~= "" then
+				table.insert(parts, fwd)
+			end
+		end
+	elseif type(prof) == "table" then
+		local count = tonumber(prof.forwardCount)
+			or (#(prof.localForwards or {}) + #(prof.remoteForwards or {}) + #(prof.dynamicForwards or {}))
+		if count > 0 then
+			return F("ui.forwardCount", { n = count })
+		end
+	end
+	return table.concat(parts, ", ")
+end
+
+local function build_monitor_snapshot(cx)
+	local h = cx and cx.hosts and cx.hosts:current()
+	local is_remote = h ~= nil and h.kind ~= "local"
+	local host_id = if is_remote then h.id else nil
+	local host_name = if is_remote and type(h.name) == "string" then h.name else ""
+
+	local profile_by_id: { [string]: any } = {}
+	if is_remote then
+		local rlist = remote_books[h.id]
+		if type(rlist) == "table" then
+			for _, p in rlist do
+				if type(p) == "table" and type(p.id) == "string" and p.id ~= "" then
+					profile_by_id[p.id] = p
+				end
+			end
+		end
+	else
+		local book = cached_local_book
+		if type(book) ~= "table" then
+			local ok_b, loaded = pcall(store.load)
+			if ok_b and type(loaded) == "table" then
+				book = loaded
+				cached_local_book = loaded
+			end
+		end
+		if type(book) == "table" then
+			for _, p in store.profiles(book) do
+				profile_by_id[p.id] = p
+			end
+		end
+	end
+
+	local focused_pane = if cx and cx.session then cx.session:focused() else nil
+	local live_panes: { [number]: any } = {}
+	local transfers_out = {}
+	if cx and cx.session then
+		local ok_p, panes = pcall(function() return cx.session:panes() end)
+		if ok_p and type(panes) == "table" then
+			for _, p in panes do
+				if type(p) == "table" and type(p.pane) == "number" and p.exited == nil and not p.error then
+					live_panes[p.pane] = p
+					if p.block == "ssh-manager.files" then
+						local matches_host = if is_remote
+							then pane_on_host(cx, p.pane, host_id)
+							else (not h or pane_on_host(cx, p.pane, h.id))
+						if matches_host then
+							local meta = sftp_panes[p.pane]
+							local prof = if meta and type(meta.id) == "string" then profile_by_id[meta.id] else nil
+							local detail = if prof
+								then (if type(prof.target) == "string" and prof.target ~= "" then prof.target else store.target(prof))
+								else ""
+							table.insert(transfers_out, {
+								id = tostring(p.pane),
+								name = if type(p.title) == "string" and p.title ~= "" then p.title else "SFTP",
+								detail = detail,
+								pane = p.pane,
+							})
+						end
+					end
+				end
+			end
+		end
+	end
+	table.sort(transfers_out, function(a, b) return (a.pane or 0) < (b.pane or 0) end)
+
+	local grouped: { [string]: any } = {}
+	local conn_order: { string } = {}
+	for key, entry in status_panes do
+		local pnum = tonumber(key)
+		local pinfo = if pnum then live_panes[pnum] else nil
+		if pnum and pinfo and type(entry) == "table" and type(entry.id) == "string" and entry.id ~= "" then
+			local matches_host = if is_remote
+				then (entry.remote ~= nil and entry.remote.hostId == host_id)
+				else (entry.remote == nil)
+			if matches_host then
+				local grp = grouped[entry.id]
+				local is_focused = (focused_pane == pnum)
+				local is_parked = (pinfo.parked == true)
+				local seq = tonumber(entry.focusSeq) or 0
+				if not grp then
+					local prof = profile_by_id[entry.id]
+					local disp_name = if prof and type(prof.name) == "string" and prof.name ~= ""
+						then prof.name
+						elseif type(entry.name) == "string" and entry.name ~= "" then entry.name
+						else tostring(entry.target or entry.host or entry.id)
+					local tgt = if prof and type(prof.target) == "string" and prof.target ~= ""
+						then prof.target
+						elseif prof then store.target(prof)
+						else tostring(entry.target or entry.host or "")
+					local resolved_icon = if prof
+						then (if type(prof.resolvedIcon) == "string" and prof.resolvedIcon ~= "" then prof.resolvedIcon else store.resolve_icon(prof))
+						else "server"
+					grp = {
+						id = entry.id,
+						name = disp_name,
+						target = tgt,
+						color = if prof and type(prof.color) == "string" then prof.color else "",
+						icon = resolved_icon,
+						paneCount = 1,
+						primaryPane = pnum,
+						focused = is_focused,
+						parked = is_parked,
+						_bestSeq = seq,
+						_bestParked = is_parked,
+					}
+					grouped[entry.id] = grp
+					table.insert(conn_order, entry.id)
+				else
+					grp.paneCount += 1
+					if is_focused then
+						grp.focused = true
+						grp.primaryPane = pnum
+						grp._bestSeq = seq
+						grp._bestParked = is_parked
+					elseif not grp.focused then
+						if (grp._bestParked and not is_parked)
+							or (grp._bestParked == is_parked and (seq > grp._bestSeq or (seq == grp._bestSeq and pnum < grp.primaryPane))) then
+							grp.primaryPane = pnum
+							grp._bestSeq = seq
+							grp._bestParked = is_parked
+						end
+					end
+					if not is_parked then
+						grp.parked = false
+					end
+				end
+			end
+		end
+	end
+
+	local connections_out = {}
+	for _, id in conn_order do
+		local g = grouped[id]
+		g._bestSeq = nil
+		g._bestParked = nil
+		table.insert(connections_out, g)
+	end
+	table.sort(connections_out, function(a, b)
+		if a.focused ~= b.focused then return a.focused end
+		if a.parked ~= b.parked then return not a.parked end
+		if a.name ~= b.name then return a.name < b.name end
+		return a.id < b.id
+	end)
+
+	local tunnels_map = if is_remote then remote_tunnels[host_id] else local_tunnels
+	local tunnels_out = {}
+	if type(tunnels_map) == "table" then
+		for id, tun in tunnels_map do
+			if type(id) == "string" and type(tun) == "table" then
+				local st = tostring(tun.status or "")
+				if st == "active" or st == "starting" or st == "reconnecting" or st == "error" then
+					local prof = profile_by_id[id]
+					local disp_name = if prof and type(prof.name) == "string" and prof.name ~= ""
+						then prof.name
+						elseif type(tun.name) == "string" and tun.name ~= "" then tun.name
+						else tostring(tun.target or id)
+					local tgt = if prof and type(prof.target) == "string" and prof.target ~= ""
+						then prof.target
+						elseif prof then store.target(prof)
+						else tostring(tun.target or "")
+					table.insert(tunnels_out, {
+						id = id,
+						name = disp_name,
+						target = tgt,
+						status = st,
+						forwards = format_tunnel_forwards(tun, prof),
+						error = if type(tun.error) == "string" then tun.error else "",
+					})
+				end
+			end
+		end
+	end
+	local status_rank = { error = 1, reconnecting = 2, starting = 3, active = 4 }
+	table.sort(tunnels_out, function(a, b)
+		local ra, rb = status_rank[a.status] or 9, status_rank[b.status] or 9
+		if ra ~= rb then return ra < rb end
+		if a.name ~= b.name then return a.name < b.name end
+		return a.id < b.id
+	end)
+
+	return {
+		hostName = host_name,
+		isRemote = is_remote,
+		connections = connections_out,
+		tunnels = tunnels_out,
+		transfers = transfers_out,
+	}
 end
 
 local function handle_sidebar_event(ev, cx)
@@ -3881,16 +4274,39 @@ local function handle_sidebar_event(ev, cx)
 end
 
 sidebar.register(build_sidebar_model, handle_sidebar_event, is_sidebar_available, toggle_book_pane)
+monitor_panel.register({
+	buildSnapshot = build_monitor_snapshot,
+	tunnelAction = function(cx, profile_id, _action)
+		toggle_bg_tunnel(cx, cx.hosts:current(), profile_id)
+	end,
+	openManager = function(cx)
+		open_book_pane(cx, nil)
+	end,
+	onShow = function(cx)
+		local h = cx.hosts and cx.hosts:current()
+		if h and h.kind ~= "local" then
+			ensure_remote_host_synced(cx, h, true)
+		else
+			poll_local_tunnels(cx, true)
+		end
+	end,
+})
 updates.register(sidebar.update)
 
 tern.on("locale", function(_, cx)
 	local group = L("cmd.servers")
 	for scoped in visible_servers do
 		local def = server_commands[scoped]
-		def.group = group
-		tern.command(def)
+		if def then
+			def.group = group
+			local meta = server_command_meta[scoped]
+			if meta then
+				def.description = server_command_description(meta.target, meta.group)
+			end
+			tern.command(def)
+		end
 	end
-	sidebar.update(cx)
+	refresh_panels(cx)
 	tern.chrome.refresh()
 end)
 

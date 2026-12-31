@@ -2,17 +2,22 @@
 -- and full connection details + diagnostics & public key deployment.
 -- Keeps drafts (including credentials) isolated in this UI VM until explicit submission.
 local T = tern.i18n.t
+
+local DEFAULT_ICONS = { "server", "terminal", "database", "shield", "globe", "code", "lock", "link" }
+local VALID_ICONS: { [string]: boolean } = {}
+for _, name in DEFAULT_ICONS do VALID_ICONS[name] = true end
+
 local sections = {
-	{ title = "ui.modal.connection", ids = { "name", "group", "host", "port", "color" } },
-	{ title = "ui.modal.authentication", ids = { "user", "password", "identity", "agent" } },
-	{ title = "ui.modal.jumpHost", ids = { "proxyJump", "proxyCommand" } },
-	{ title = "ui.modal.forwarding", ids = { "localForwards", "remoteForwards", "dynamicForwards" } },
-	{ title = "ui.modal.loginScripts", ids = { "loginSteps", "loginTimeout" } },
-	{ title = "ui.modal.advanced", ids = { "remoteCommand", "defaultPath", "osc7Hook", "env", "keepalive", "x11", "multiplex", "useDefaults", "acceptNew", "confirmConnect", "extra" } },
+	{ title = "ui.modal.connection", icon = "server", ids = { "name", "group", "host", "port", "user", "defaultPath", "icon", "color", "confirmConnect" } },
+	{ title = "ui.modal.authentication", icon = "key", ids = { "password", "identity", "agent" } },
+	{ title = "ui.modal.jumpHost", icon = "branch", ids = { "proxyJump", "proxyCommand" } },
+	{ title = "ui.modal.forwarding", icon = "swap", ids = { "localForwards", "remoteForwards", "dynamicForwards" } },
+	{ title = "ui.modal.loginScripts", icon = "terminal", ids = { "loginSteps", "loginTimeout" } },
+	{ title = "ui.modal.advanced", icon = "sliders", ids = { "remoteCommand", "osc7Hook", "env", "keepalive", "x11", "multiplex", "useDefaults", "acceptNew", "extra" } },
 }
 local inspectSections = {
-	{ title = "ui.modal.overview" },
-	{ title = "ui.modal.diagnoseKeys" },
+	{ title = "ui.modal.overview", icon = "server" },
+	{ title = "ui.modal.diagnoseKeys", icon = "stethoscope" },
 }
 
 type Step = { id: string, expect: string, send: string, secret: boolean, key: number }
@@ -31,6 +36,64 @@ local pendingConfirm: { kind: string, key: string, ev: string, value: string }? 
 local keyPillKeys: { string } = {}
 local overviewRoots: { string } = {}
 local diagRoots: { string } = {}
+
+local function trim(s: string?): string
+	return (tostring(s or ""):gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
+local function countLines(s: string?): number
+	local n = 0
+	for line in (tostring(s or "") .. "\n"):gmatch("(.-)\n") do
+		if trim(line) ~= "" then n += 1 end
+	end
+	return n
+end
+
+local function iconList(): { string }
+	if model and type(model.icons) == "table" and #model.icons > 0 then
+		return model.icons
+	end
+	return DEFAULT_ICONS
+end
+
+local function safeIcon(name: string?): string
+	if type(name) == "string" and VALID_ICONS[name] then return name end
+	return "server"
+end
+
+local function autoIcon(): string
+	if trim(values.proxyJump) ~= "" or trim(values.proxyCommand) ~= "" then
+		return "shield"
+	end
+	local fwds = countLines(values.localForwards) + countLines(values.remoteForwards) + countLines(values.dynamicForwards)
+	if fwds > 0 then
+		return "link"
+	end
+	return "server"
+end
+
+local function resolvedIcon(): string
+	local chosen = trim(values.icon)
+	if chosen ~= "" and VALID_ICONS[chosen] then
+		return chosen
+	end
+	return autoIcon()
+end
+
+local function liveTarget(): string
+	local host = trim(values.host)
+	if host == "" then return "" end
+	local user = trim(values.user)
+	local port = trim(values.port)
+	if host:find(":", 1, true) and host:sub(1, 1) ~= "[" then
+		host = "[" .. host .. "]"
+	end
+	local prefix = if user ~= "" then (user .. "@") else ""
+	if port ~= "" and port ~= "22" then
+		return prefix .. host .. ":" .. port
+	end
+	return prefix .. host
+end
 
 local function node(ui: PaneUI, key: string, parent: string, tag: string, class: string, text: string?)
 	ui.el(key, parent, tag)
@@ -86,10 +149,98 @@ local function input(ui: PaneUI, key: string, parent: string, kind: string, valu
 	ui.bind(key, "input")
 end
 
-local function syncColors(ui: PaneUI)
-	for i, color in model.colors do
-		pressed(ui, "color:" .. i, color == (values.color or ""))
+local function setColorAttr(ui: PaneUI, key: string, color: string)
+	if color ~= "" then
+		ui.attr(key, "data-color", color)
+	else
+		ui.unset(key, "data-color")
 	end
+end
+
+local function syncAppearance(ui: PaneUI)
+	if not model or (model.mode ~= "new" and model.mode ~= "edit") then return end
+	local color = values.color or ""
+	local auto = autoIcon()
+	local activeIcon = resolvedIcon()
+
+	-- Live header squircle + target pill
+	setColorAttr(ui, "header-squircle", color)
+	ui.icon("header-icon", activeIcon)
+	local target = liveTarget()
+	if target ~= "" then
+		ui.text("subtitle", target)
+		ui.classes("subtitle", "se-subtitle")
+	else
+		ui.text("subtitle", "")
+		ui.classes("subtitle", "se-hidden")
+	end
+
+	-- Icon picker selection + auto preview
+	if fields.icon then
+		ui.icon("icon:auto:ico", auto)
+		local chosen = trim(values.icon)
+		pressed(ui, "icon:auto", chosen == "")
+		for i, name in iconList() do
+			pressed(ui, "icon:" .. i, chosen == name)
+		end
+	end
+
+	-- Color swatches
+	if fields.color then
+		for i, c in model.colors do
+			pressed(ui, "color:" .. i, c == color)
+		end
+	end
+
+	-- Inline live squircle preview pill
+	setColorAttr(ui, "preview-squircle", color)
+	ui.icon("preview-icon", activeIcon)
+	local label = trim(values.name)
+	if label == "" then label = trim(values.host) end
+	if label == "" then label = T("ui.modal.previewUntitled") end
+	ui.text("preview-name", label)
+end
+
+local function setNavBadge(ui: PaneUI, index: number, kind: string, text: string?)
+	local key = "nav-badge:" .. index
+	if kind == "dot" then
+		ui.text(key, "")
+		ui.classes(key, "se-nav-dot")
+	elseif kind == "count" and text and text ~= "" then
+		ui.text(key, text)
+		ui.classes(key, "se-nav-count")
+	else
+		ui.text(key, "")
+		ui.classes(key, "se-hidden")
+	end
+end
+
+local function syncNavBadges(ui: PaneUI)
+	if not model or (model.mode ~= "new" and model.mode ~= "edit") then return end
+	-- 2: Authentication
+	local hasAuth = (model.hasSavedPassword and not clearPassword)
+		or (values.password or "") ~= ""
+		or trim(values.identity) ~= ""
+		or values.agent == "1"
+	setNavBadge(ui, 2, if hasAuth then "dot" else "none")
+	-- 3: Jump Host
+	local hasJump = trim(values.proxyJump) ~= "" or trim(values.proxyCommand) ~= ""
+	setNavBadge(ui, 3, if hasJump then "dot" else "none")
+	-- 4: Forwarding
+	local fwdCount = countLines(values.localForwards) + countLines(values.remoteForwards) + countLines(values.dynamicForwards)
+	setNavBadge(ui, 4, if fwdCount > 0 then "count" else "none", tostring(fwdCount))
+	-- 5: Login Scripts
+	setNavBadge(ui, 5, if #steps > 0 then "count" else "none", tostring(#steps))
+	-- 6: Advanced
+	local hasAdv = trim(values.remoteCommand) ~= ""
+		or countLines(values.env) > 0
+		or countLines(values.extra) > 0
+		or trim(values.keepalive) ~= ""
+		or values.x11 == "1"
+		or values.useDefaults == "1"
+		or values.acceptNew == "1"
+		or values.osc7Hook == "1"
+	setNavBadge(ui, 6, if hasAdv then "dot" else "none")
 end
 
 local function syncPasswordMeta(ui: PaneUI)
@@ -174,7 +325,7 @@ local function stepLabels(ui: PaneUI, step: Step)
 	inputLabel(ui, "expect:" .. i, T("ui.modal.expect"))
 	ui.attr("expect:" .. i, "placeholder", if step.secret then T("ui.modal.requiredPrompt") else T("ui.modal.optionalPrompt"))
 	inputLabel(ui, "send:" .. i, T("ui.modal.send"))
-	ui.text("secret:" .. i, T("ui.modal.sendPassword"))
+	ui.text("secret:" .. i .. ":lbl", T("ui.modal.sendPassword"))
 	if step.secret then
 		ui.attr("send:" .. i, "placeholder", stepSecretPlaceholder(step.id))
 	end
@@ -193,7 +344,9 @@ local function stepRow(ui: PaneUI, step: Step)
 	button(ui, "remove:" .. i, bar, nil, "se-link se-remove")
 	input(ui, "expect:" .. i, row, "text", step.expect)
 	input(ui, "send:" .. i, row, if step.secret then "secret" else "text", step.send)
-	button(ui, "secret:" .. i, row, nil, "se-toggle")
+	button(ui, "secret:" .. i, row, "", "se-switch-row se-switch-inline")
+	node(ui, "secret:" .. i .. ":lbl", "secret:" .. i, "span", "se-switch-title")
+	node(ui, "secret:" .. i .. ":knob", "secret:" .. i, "span", "se-switch-track")
 	pressed(ui, "secret:" .. i, step.secret)
 	stepLabels(ui, step)
 end
@@ -232,6 +385,7 @@ local function changeStep(ui: PaneUI, key: number, action: string, value: string
 			table.remove(steps, i)
 			ui.remove("row:" .. key)
 			syncOrder(ui)
+			ui.focus("add")
 		elseif action == "up" or action == "down" then
 			local dest = if action == "up" then i - 1 else i + 1
 			local other = steps[dest]
@@ -319,13 +473,26 @@ end
 local function fieldLabels(ui: PaneUI, field: any)
 	local id, kind = field.id, field.kind
 	if kind == "bool" then
-		ui.text("toggle:" .. id, field.label)
+		ui.text("toggle:" .. id .. ":lbl", field.label)
+		if field.hint and field.hint ~= "" then
+			ui.text("toggle:" .. id .. ":hint", field.hint)
+		end
 	elseif kind == "color" then
-		ui.text("palette-label", field.label)
+		ui.text("palette-label", T("ui.modal.badgeColor"))
+		ui.text("color-hint", T("ui.modal.colorTabHint"))
 		for i, color in model.colors do
 			local label = T("ui.modal.color." .. (if color == "" then "default" else color))
 			local key = "color:" .. i
-			if color == "" then ui.text(key, label) end
+			ui.attr(key, "title", label)
+			ui.attr(key, "aria-label", label)
+		end
+	elseif kind == "icon" then
+		ui.text("icon-label", field.label)
+		ui.text("icon:auto:lbl", T("ui.modal.iconAuto"))
+		ui.attr("icon:auto", "title", T("ui.modal.iconAuto"))
+		for i, name in iconList() do
+			local key = "icon:" .. i
+			local label = T("ui.modal.icon." .. name)
 			ui.attr(key, "title", label)
 			ui.attr(key, "aria-label", label)
 		end
@@ -333,34 +500,63 @@ local function fieldLabels(ui: PaneUI, field: any)
 		ui.text("step-title", field.label)
 		ui.text("add", T("ui.modal.addStep"))
 		ui.text("preset-lbl", T("ui.modal.templates"))
+		if field.hint and field.hint ~= "" then ui.text("hint:" .. id, field.hint) end
 	else
 		inputLabel(ui, "field:" .. id, field.label)
-		if kind == "secret" then
+		if id == "port" then
+			ui.attr("field:port", "placeholder", "22")
+		elseif id == "user" then
+			ui.attr("field:user", "placeholder", T("ui.modal.localUserPlaceholder"))
+		elseif id == "defaultPath" then
+			ui.attr("field:defaultPath", "placeholder", "~")
+		elseif kind == "secret" then
 			ui.attr("field:" .. id, "placeholder", if model.hasSavedPassword then T("ui.modal.blankToKeep") else T("ui.modal.enterPassword"))
 			syncPasswordMeta(ui)
 		end
+		if field.hint and field.hint ~= "" then
+			if id == "name" or id == "group" or id == "host" or id == "port" or id == "user" or id == "defaultPath" then
+				ui.attr("field:" .. id, "title", field.hint)
+			else
+				ui.text("hint:" .. id, field.hint)
+			end
+		end
 	end
-	if field.hint and field.hint ~= "" then ui.text("hint:" .. id, field.hint) end
+end
+
+local function renderSwitchField(ui: PaneUI, parent: string, field: any)
+	local id = field.id
+	local wrap = "wrap:" .. id
+	local value = values[id] or ""
+	node(ui, wrap, parent, "div", "se-field se-field-switch")
+	button(ui, "toggle:" .. id, wrap, "", "se-switch-row")
+	node(ui, "toggle:" .. id .. ":copy", "toggle:" .. id, "div", "se-switch-copy")
+	node(ui, "toggle:" .. id .. ":lbl", "toggle:" .. id .. ":copy", "div", "se-switch-title")
+	if field.hint and field.hint ~= "" then
+		node(ui, "toggle:" .. id .. ":hint", "toggle:" .. id .. ":copy", "div", "se-switch-hint")
+	end
+	node(ui, "toggle:" .. id .. ":knob", "toggle:" .. id, "span", "se-switch-track")
+	pressed(ui, "toggle:" .. id, value == "1")
+	fieldLabels(ui, field)
+end
+
+local function renderCompactInput(ui: PaneUI, parent: string, field: any)
+	local id = field.id
+	local wrap = "wrap:" .. id
+	node(ui, wrap, parent, "div", "se-field se-field-compact")
+	input(ui, "field:" .. id, wrap, field.kind, values[id] or "")
+	fieldLabels(ui, field)
 end
 
 local function renderField(ui: PaneUI, parent: string, field: any)
 	local id, kind = field.id, field.kind
+	if kind == "bool" then
+		renderSwitchField(ui, parent, field)
+		return
+	end
 	local wrap = "wrap:" .. id
 	local value = values[id] or ""
 	node(ui, wrap, parent, "div", "se-field")
-	if kind == "bool" then
-		button(ui, "toggle:" .. id, wrap, nil, "se-toggle")
-		pressed(ui, "toggle:" .. id, value == "1")
-	elseif kind == "color" then
-		node(ui, "palette-label", wrap, "div", "se-label")
-		node(ui, "palette", wrap, "div", "se-row se-wrap")
-		for i, color in model.colors do
-			local key = "color:" .. i
-			button(ui, key, "palette", nil, "se-swatch")
-			ui.attr(key, "data-color", color)
-		end
-		syncColors(ui)
-	elseif kind == "steps" then
+	if kind == "steps" then
 		node(ui, "step-title", wrap, "div", "se-label")
 	else
 		input(ui, "field:" .. id, wrap, kind, value)
@@ -393,12 +589,87 @@ local function renderField(ui: PaneUI, parent: string, field: any)
 	fieldLabels(ui, field)
 end
 
-local function showSection(ui: PaneUI, index: number)
+local function renderConnectionPage(ui: PaneUI, page: string)
+	-- Compact 2-column core fields (fits on one screen without scrolling)
+	node(ui, "conn-grid-1", page, "div", "se-grid-2")
+	if fields.name then renderCompactInput(ui, "conn-grid-1", fields.name) end
+	if fields.group then renderCompactInput(ui, "conn-grid-1", fields.group) end
+
+	node(ui, "conn-grid-2", page, "div", "se-grid-host")
+	if fields.host then renderCompactInput(ui, "conn-grid-2", fields.host) end
+	if fields.port then renderCompactInput(ui, "conn-grid-2", fields.port) end
+
+	node(ui, "conn-grid-3", page, "div", "se-grid-2")
+	if fields.user then renderCompactInput(ui, "conn-grid-3", fields.user) end
+	if fields.defaultPath then renderCompactInput(ui, "conn-grid-3", fields.defaultPath) end
+
+	-- Appearance & Identity
+	node(ui, "appear-sec", page, "div", "se-appear")
+	node(ui, "appear-head", "appear-sec", "div", "se-appear-head", T("ui.modal.appearance"))
+
+	-- Icon Picker
+	if fields.icon then
+		node(ui, "wrap:icon", "appear-sec", "div", "se-appear-block")
+		node(ui, "icon-label", "wrap:icon", "div", "se-label")
+		node(ui, "icon-picker", "wrap:icon", "div", "se-icon-picker")
+		button(ui, "icon:auto", "icon-picker", "", "se-icon-auto")
+		node(ui, "icon:auto:ico", "icon:auto", "span", "se-icon-glyph")
+		node(ui, "icon:auto:lbl", "icon:auto", "span", "se-icon-auto-lbl")
+		for i, name in iconList() do
+			local key = "icon:" .. i
+			button(ui, key, "icon-picker", "", "se-icon-opt")
+			node(ui, key .. ":ico", key, "span", "se-icon-glyph")
+			ui.icon(key .. ":ico", safeIcon(name))
+		end
+		fieldLabels(ui, fields.icon)
+	end
+
+	-- Badge Color + Live Squircle Preview Pill
+	if fields.color then
+		node(ui, "wrap:color", "appear-sec", "div", "se-appear-split")
+		node(ui, "color-col", "wrap:color", "div", "se-color-col")
+		node(ui, "palette-label", "color-col", "div", "se-label")
+		node(ui, "palette", "color-col", "div", "se-swatches")
+		for i, color in model.colors do
+			local key = "color:" .. i
+			button(ui, key, "palette", "", if color == "" then "se-swatch is-default" else "se-swatch")
+			if color ~= "" then ui.attr(key, "data-color", color) end
+		end
+		node(ui, "color-hint", "color-col", "div", "se-color-hint")
+
+		node(ui, "preview-pill", "wrap:color", "div", "se-preview-pill")
+		node(ui, "preview-squircle", "preview-pill", "span", "se-squircle se-squircle-sm")
+		node(ui, "preview-icon", "preview-squircle", "span", "se-squircle-glyph")
+		node(ui, "preview-name", "preview-pill", "span", "se-preview-name")
+		fieldLabels(ui, fields.color)
+	end
+
+	-- Confirm before connecting switch
+	if fields.confirmConnect then
+		renderSwitchField(ui, "appear-sec", fields.confirmConnect)
+	end
+end
+
+local function showSection(ui: PaneUI, index: number, reportDraft: boolean?)
 	local list = if model.mode == "inspect" then inspectSections else sections
 	section = math.clamp(index, 1, #list)
 	for i in list do
 		pressed(ui, "nav:" .. i, i == section)
 		ui.classes("page:" .. i, if i == section then "se-page" else "se-hidden")
+	end
+	if reportDraft and (model.mode == "new" or model.mode == "edit") then
+		ui.send("draft", "section", tostring(section))
+	end
+end
+
+local function renderNavTabs(ui: PaneUI, list: { any })
+	for i, tab in list do
+		local key = "nav:" .. i
+		button(ui, key, "nav", "", "se-tab")
+		node(ui, key .. ":ico", key, "span", "se-tab-ico")
+		ui.icon(key .. ":ico", tab.icon)
+		node(ui, key .. ":lbl", key, "span", "se-tab-lbl", T(tab.title))
+		node(ui, "nav-badge:" .. i, key, "span", "se-hidden")
 	end
 end
 
@@ -406,15 +677,21 @@ local function profile(ui: PaneUI)
 	for _, field in model.fields do fields[field.id] = field end
 	node(ui, "body", "root", "div", "se-body")
 	node(ui, "nav", "body", "div", "se-nav")
+	renderNavTabs(ui, sections)
 	for i, tab in sections do
-		button(ui, "nav:" .. i, "nav", T(tab.title), "se-tab")
 		local page = "page:" .. i
 		node(ui, page, "body", "div", "se-hidden")
-		for _, id in tab.ids do
-			if fields[id] then renderField(ui, page, fields[id]) end
+		if i == 1 then
+			renderConnectionPage(ui, page)
+		else
+			for _, id in tab.ids do
+				if fields[id] then renderField(ui, page, fields[id]) end
+			end
 		end
 	end
-	showSection(ui, 1)
+	showSection(ui, tonumber(model.initialSection) or 1, false)
+	syncAppearance(ui)
+	syncNavBadges(ui)
 	node(ui, "save-hint", "actions", "span", "se-foot-hint")
 	button(ui, "submit:save-connect", "actions", nil)
 	button(ui, "submit:save", "actions", nil, "se-button se-primary")
@@ -422,7 +699,9 @@ local function profile(ui: PaneUI)
 	ui.shortcut("root", "ctrl+s", "save")
 	ui.shortcut("root", "cmd+enter", "save-connect")
 	ui.shortcut("root", "ctrl+enter", "save-connect")
-	focusLater(ui, "field:name")
+	if not model.confirmDiscard then
+		focusLater(ui, "field:name")
+	end
 end
 
 local function renderInspectOverview(ui: PaneUI)
@@ -437,8 +716,16 @@ local function renderInspectOverview(ui: PaneUI)
 	local tun = model.tunnel
 	local tun_running = type(tun) == "table" and (tun.status == "active" or tun.status == "starting" or tun.status == "reconnecting")
 
+	-- Visual jump route chain pills: [Local] → [bastion] → [target]
 	if type(model.jumpChain) == "table" and #model.jumpChain > 2 then
-		addRoot("ov-chain", "div", "se-chain", T("ui.modal.jumpChain", { chain = table.concat(model.jumpChain, " → ") }))
+		addRoot("ov-chain", "div", "se-chain-bar")
+		for idx, hop in model.jumpChain do
+			if idx > 1 then
+				node(ui, "ov-chain:arr:" .. idx, "ov-chain", "span", "se-chain-arr", "→")
+			end
+			local hopCls = if idx == #model.jumpChain then "se-hop is-dest" elseif idx == 1 then "se-hop is-local" else "se-hop"
+			node(ui, "ov-chain:hop:" .. idx, "ov-chain", "span", hopCls, tostring(hop))
+		end
 	end
 
 	addRoot("ov-connect", "div", "se-pills")
@@ -489,6 +776,7 @@ local function renderInspectDiag(ui: PaneUI)
 	local tools = model.tools or {}
 	local running = tostring(tools.running or "")
 	local busy = running ~= ""
+	setNavBadge(ui, 2, if busy then "dot" else "none")
 
 	addRoot("dg-actions", "div", "se-pills")
 	button(ui, "tool:probe", "dg-actions", if running == "probe" then T("ui.modal.probing") else T("ui.modal.probe"), if busy then "se-button" else "se-button se-primary")
@@ -621,8 +909,8 @@ end
 local function inspectView(ui: PaneUI)
 	node(ui, "body", "root", "div", "se-body")
 	node(ui, "nav", "body", "div", "se-nav")
-	for i, tab in inspectSections do
-		button(ui, "nav:" .. i, "nav", T(tab.title), "se-tab")
+	renderNavTabs(ui, inspectSections)
+	for i in inspectSections do
 		node(ui, "page:" .. i, "body", "div", "se-hidden")
 	end
 	renderInspectOverview(ui)
@@ -673,7 +961,9 @@ local function quick(ui: PaneUI)
 	ui.shortcut("root", "ctrl+enter", "save-connect")
 	button(ui, "submit:save-connect", "actions", nil)
 	button(ui, "submit:connect", "actions", nil, "se-button se-primary")
-	focusLater(ui, "field:target")
+	if not model.confirmDiscard then
+		focusLater(ui, "field:target")
+	end
 end
 
 local function modalLabels(ui: PaneUI)
@@ -702,9 +992,11 @@ local function modalLabels(ui: PaneUI)
 	elseif model.mode == "inspect" then
 		ui.text("esc-hint", T("ui.modal.escHint"))
 	else
+		ui.text("appear-head", T("ui.modal.appearance"))
 		ui.text("save-hint", T("ui.modal.saveHint"))
 		ui.text("submit:save-connect", T("ui.modal.saveConnect"))
 		ui.text("submit:save", T("ui.modal.save"))
+		syncAppearance(ui)
 	end
 end
 
@@ -720,13 +1012,42 @@ local function stepsChanged(): boolean
 end
 
 local function isDirty(): boolean
-	if not model or (model.mode ~= "new" and model.mode ~= "edit") then return false end
+	if not model then return false end
+	if model.mode == "quick" then
+		return (values.target or "") ~= (model.values.target or "")
+	end
+	if model.mode ~= "new" and model.mode ~= "edit" then return false end
 	if clearPassword then return true end
 	for id, value in values do
 		if value ~= (model.values[id] or "") then return true end
 	end
 	if stepsChanged() then return true end
 	return false
+end
+
+local function syncDraftField(ui: PaneUI, id: string, value: string)
+	if not model or (model.mode ~= "new" and model.mode ~= "edit" and model.mode ~= "quick") then return end
+	if id == "password" then
+		-- Never mirror password plaintext; only track whether a password draft existed.
+		ui.send("draft", "secret", if value ~= "" then "1" else "0")
+	else
+		ui.send("draft", "field:" .. id, value)
+	end
+end
+
+local function syncDraftSteps(ui: PaneUI)
+	if not model or (model.mode ~= "new" and model.mode ~= "edit") then return end
+	ui.send("draft", "steps-reset", "")
+	local anySecret = false
+	for _, step in steps do
+		if step.secret and step.send ~= "" then anySecret = true end
+		ui.send("draft", "step:" .. step.id, if step.secret then "1" else "0")
+		ui.send("draft", "step-expect:" .. step.id, step.expect)
+		if not step.secret then
+			ui.send("draft", "step-send:" .. step.id, step.send)
+		end
+	end
+	ui.send("draft", "step-secret", if anySecret then "1" else "0")
 end
 
 local function syncDirty(ui: PaneUI)
@@ -744,7 +1065,7 @@ local function submit(ui: PaneUI, action: string)
 			return
 		end
 		if isDirty() then
-			pendingConfirm = { kind = "discard", key = "submit", ev = "cancel", value = "" }
+			pendingConfirm = { kind = "discard", key = "submit", ev = "cancel-confirmed", value = "" }
 			ui.confirm("root", {
 				title = T("ui.modal.discardTitle"),
 				message = T("ui.modal.discardMessage"),
@@ -838,7 +1159,7 @@ local function applyUpdate(ui: PaneUI, nextModel: any)
 		modalLabels(ui)
 		if model.mode == "inspect" or model.mode == "new" or model.mode == "edit" then
 			local tabs = if model.mode == "inspect" then inspectSections else sections
-			for i, tab in tabs do ui.text("nav:" .. i, T(tab.title)) end
+			for i, tab in tabs do ui.text("nav:" .. i .. ":lbl", T(tab.title)) end
 		end
 		if model.mode == "new" or model.mode == "edit" then
 			for _, field in model.fields do
@@ -873,6 +1194,8 @@ local function applyUpdate(ui: PaneUI, nextModel: any)
 		if type(nextModel.autoFillIdentity) == "string" and nextModel.autoFillIdentity ~= "" and (values.identity or "") == "" then
 			values.identity = nextModel.autoFillIdentity
 			ui.field("field:identity", values.identity)
+			syncDraftField(ui, "identity", values.identity)
+			syncNavBadges(ui)
 			syncDirty(ui)
 		end
 		renderIdentityKeyPills(ui)
@@ -922,7 +1245,16 @@ return {
 		pendingConfirm = nil
 		model = initial
 		values = table.clone(model.values or {})
-		for _, step in model.steps or {} do
+		if type(initial.draftValues) == "table" then
+			for id, value in initial.draftValues do
+				if id ~= "password" and type(value) == "string" then
+					values[id] = value
+				end
+			end
+		end
+		clearPassword = initial.draftClearPassword == true
+		local initialSteps = if type(initial.draftSteps) == "table" then initial.draftSteps else (model.steps or {})
+		for _, step in initialSteps do
 			usedIds[step.id] = true
 			serial += 1
 			local row = table.clone(step)
@@ -930,35 +1262,77 @@ return {
 			table.insert(steps, row)
 		end
 		node(ui, "backdrop", "", "div", "se-backdrop")
+		ui.bind("backdrop", "click")
 		node(ui, "root", "backdrop", "div", if model.mode == "quick" then "se-root se-quick" else "se-root")
 		ui.attr("root", "role", "dialog")
 		ui.attr("root", "tabindex", "-1")
 		ui.shortcut("root", "escape", "cancel")
+
+		-- Header with 32x32 Squircle icon tile + title + target pill
 		node(ui, "header", "root", "div", "se-row se-header")
-		node(ui, "icon", "header", "span", "se-icon")
-		ui.icon("icon", "server")
-		node(ui, "title", "header", "span", "se-grow se-title")
+		node(ui, "header-squircle", "header", "span", "se-squircle")
+		node(ui, "header-icon", "header-squircle", "span", "se-squircle-glyph")
+		if model.mode == "inspect" and type(model.profile) == "table" then
+			setColorAttr(ui, "header-squircle", tostring(model.profile.color or ""))
+			ui.icon("header-icon", safeIcon(model.profile.icon))
+		elseif model.mode == "quick" then
+			ui.icon("header-icon", "bolt")
+		elseif model.mode == "import" then
+			ui.icon("header-icon", "download")
+		else
+			ui.icon("header-icon", "server")
+		end
+		node(ui, "title", "header", "span", "se-title")
 		if model.mode == "inspect" and type(model.profile) == "table" and tostring(model.profile.target or "") ~= "" then
 			node(ui, "subtitle", "header", "span", "se-subtitle", tostring(model.profile.target))
+		elseif model.mode == "new" or model.mode == "edit" then
+			node(ui, "subtitle", "header", "span", "se-hidden")
 		end
+		node(ui, "header-space", "header", "span", "se-grow")
 		if type(model.hostName) == "string" and model.hostName ~= "" then
 			node(ui, "host-pill", "header", "span", "se-host-pill", model.hostName)
 		end
-		button(ui, "close", "header", "", "se-link se-close")
+		button(ui, "close", "header", "", "se-close")
 		ui.icon("close", "x")
+
 		node(ui, "error", "root", "div", "se-hidden")
 		ui.attr("error", "role", "alert")
 		node(ui, "actions", "root", "div", "se-row se-actions")
-		button(ui, "submit:cancel", "actions", nil, "se-link")
+		button(ui, "submit:cancel", "actions", nil, "se-button se-cancel")
+		if model.mode == "new" or model.mode == "edit" or model.mode == "inspect" then
+			-- Hint sits beside Cancel on left, spacer pushes Save buttons right
+		end
 		node(ui, "space", "actions", "span", "se-grow")
 		if model.mode == "quick" then quick(ui)
 		elseif model.mode == "import" then importPreview(ui)
 		elseif model.mode == "inspect" then inspectView(ui)
 		else profile(ui) end
+		if model.mode == "new" or model.mode == "edit" then
+			ui.insert("save-hint", "actions", "space")
+		elseif model.mode == "inspect" then
+			ui.insert("esc-hint", "actions", "space")
+		end
 		modalLabels(ui)
 		ui.insert("error", "root")
 		ui.insert("actions", "root")
 		showErrorText(ui, tostring(initial.error or ""))
+		lastDirty = isDirty()
+		if initial.confirmDiscard == true then
+			local restoredHadSecret = initial.restoredHadSecret == true
+			local focusTarget = if model.mode == "quick" then "field:target" else "root"
+			ui.after(0, function(u: PaneUI)
+				u.focus(focusTarget)
+				pendingConfirm = { kind = "discard", key = "submit", ev = "cancel-confirmed", value = "" }
+				u.confirm("root", {
+					title = T("ui.modal.discardTitle"),
+					message = if restoredHadSecret then T("ui.restored") else T("ui.modal.discardMessage"),
+					confirm = T("ui.modal.discard"),
+					cancel = T("ui.modal.keepEditing"),
+					destructive = true,
+					default = "cancel",
+				})
+			end)
+		end
 	end,
 
 	update = applyUpdate,
@@ -972,6 +1346,9 @@ return {
 					ui.send(pending.key, pending.ev, pending.value)
 				elseif pending.kind == "replace" then
 					ui.send("dirty", "replace-cancelled", "")
+				elseif pending.kind == "discard" then
+					lastDirty = isDirty()
+					ui.send("dirty", "state", if lastDirty then "1" else "0")
 				end
 			end
 			return
@@ -985,6 +1362,8 @@ return {
 			local stepKey, slot = tonumber(keyStr), tonumber(idxStr)
 			if stepKey and slot then
 				moveStepToSlot(ui, stepKey, slot)
+				syncDraftSteps(ui)
+				syncNavBadges(ui)
 				syncDirty(ui)
 			end
 			return
@@ -996,31 +1375,47 @@ return {
 			if action == "field" then
 				values[id] = ev.value
 				if id == "password" then
-					if ev.value ~= "" and clearPassword then clearPassword = false end
+					if ev.value ~= "" and clearPassword then
+						clearPassword = false
+						ui.send("draft", "clear-password", "0")
+					end
 					syncPasswordMeta(ui)
 				elseif id == "identity" then
 					renderIdentityKeyPills(ui)
 				end
+				syncDraftField(ui, id, ev.value)
+				syncAppearance(ui)
+				syncNavBadges(ui)
 				syncDirty(ui)
 			elseif i then
 				changeStep(ui, i, action, ev.value)
+				syncDraftSteps(ui)
+				syncNavBadges(ui)
 				syncDirty(ui)
 			end
 		elseif ev.ev == "click" then
-			if key == "close" then submit(ui, "cancel")
+			if key == "backdrop" then
+				if ev.target == "backdrop" then ui.focus("root") end
+				return
+			elseif key == "close" then submit(ui, "cancel")
 			elseif action == "submit" then submit(ui, id)
-			elseif action == "nav" and i and section ~= i then showSection(ui, i)
+			elseif action == "nav" and i and section ~= i then showSection(ui, i, true)
 			elseif action == "toggle" then
 				values[id] = if values[id] == "1" then "0" else "1"
 				pressed(ui, key, values[id] == "1")
+				syncDraftField(ui, id, values[id])
+				syncNavBadges(ui)
 				syncDirty(ui)
 			elseif key == "clear-password" then
 				clearPassword = not clearPassword
 				if clearPassword then
 					values.password = ""
 					ui.field("field:password", "")
+					ui.send("draft", "secret", "0")
 				end
+				ui.send("draft", "clear-password", if clearPassword then "1" else "0")
 				syncPasswordMeta(ui)
+				syncNavBadges(ui)
 				syncDirty(ui)
 			elseif action == "keypick" and i then
 				local item = model.keys and model.keys[i]
@@ -1028,22 +1423,44 @@ return {
 					values.identity = item.key_path
 					ui.field("field:identity", item.key_path)
 					renderIdentityKeyPills(ui)
+					syncDraftField(ui, "identity", item.key_path)
+					syncNavBadges(ui)
 					syncDirty(ui)
 				end
 			elseif key == "gen-ed25519" then
 				ui.send("tools", "gen-ed25519", "")
+			elseif key == "icon:auto" then
+				values.icon = ""
+				syncAppearance(ui)
+				syncDraftField(ui, "icon", "")
+				syncDirty(ui)
+			elseif action == "icon" and i then
+				local chosen = iconList()[i]
+				if type(chosen) == "string" and VALID_ICONS[chosen] then
+					values.icon = chosen
+					syncAppearance(ui)
+					syncDraftField(ui, "icon", chosen)
+					syncDirty(ui)
+				end
 			elseif action == "color" and i then
 				values.color = model.colors[i]
-				syncColors(ui)
+				syncAppearance(ui)
+				syncDraftField(ui, "color", values.color)
 				syncDirty(ui)
 			elseif key == "add" then
 				addStep(ui)
+				syncDraftSteps(ui)
+				syncNavBadges(ui)
 				syncDirty(ui)
 			elseif action == "preset" and id then
 				addPreset(ui, id)
+				syncDraftSteps(ui)
+				syncNavBadges(ui)
 				syncDirty(ui)
 			elseif (action == "remove" or action == "secret" or action == "up" or action == "down") and i then
 				changeStep(ui, i, action, "")
+				syncDraftSteps(ui)
+				syncNavBadges(ui)
 				syncDirty(ui)
 			elseif action == "select" and i then
 				selectImport(ui, i, excluded[i] == true)

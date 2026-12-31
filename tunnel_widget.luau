@@ -106,14 +106,20 @@ function M.register(refresh, retry_tunnel)
 		STOP = { { id = "stop", label = T("tools.stop") } }
 		FAILED = { { id = "retry", label = T("ui.extra.retry") }, { id = "stop", label = T("ui.extra.dismiss") } }
 		COPY = { { id = "copy", label = T("ui.extra.copy") } }
-		pcall(tern.chrome.widget, "tunnels", {
+		local ok = pcall(tern.chrome.widget, "tunnels", {
 			name = T("ui.extra.tunnels"), description = T("ui.extra.tunnelDescription"),
-			icon = "terminal", render = render,
+			icon = "ssh-tunnel", render = render,
 		})
+		if not ok then
+			pcall(tern.chrome.widget, "tunnels", {
+				name = T("ui.extra.tunnels"), description = T("ui.extra.tunnelDescription"),
+				icon = "terminal", render = render,
+			})
+		end
 	end
 	register_widget()
 	tern.on("locale", register_widget)
-	pcall(tern.on, "widget_action", function(ev, cx)
+	pcall(tern.on, "widget_action", function(ev: WidgetActionEvent, cx: EffectCx)
 		if type(ev) ~= "table" or ev.widget ~= "tunnels" or type(ev.row) ~= "string" then return false end
 		if ev.row == "pages" and (ev.act == "prev" or ev.act == "next") then
 			page = (page - 1 + (if ev.act == "next" then 1 else -1)) % pages + 1

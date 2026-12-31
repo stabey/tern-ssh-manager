@@ -75,6 +75,7 @@ end
 return {
 	mount = function(ui: PaneUI, initial: any)
 		node(ui, "backdrop", "", "su-backdrop")
+		ui.bind("backdrop", "click")
 		node(ui, "root", "backdrop", "su-root")
 		ui.attr("root", "role", "dialog")
 		ui.attr("root", "tabindex", "-1")
@@ -124,6 +125,10 @@ return {
 		elseif ev.ev == "shortcut" and ev.value == "close" then
 			ui.send("close", "click", model.latest)
 		elseif ev.ev == "click" then
+			if ev.key == "backdrop" then
+				if ev.target == "backdrop" then ui.focus("root") end
+				return
+			end
 			if ev.key == "install" then
 				if pendingVersion or not canInstall() then return end
 				pendingVersion = model.latest

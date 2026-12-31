@@ -10,13 +10,15 @@ local i18n = require("./i18n")
 local M = {}
 
 local SECTIONS = {
-	{ key = "connect", ids = { "name", "group", "host", "port", "color" } },
+	{ key = "connect", ids = { "name", "group", "host", "port", "icon", "color" } },
 	{ key = "auth", ids = { "user", "password", "identity", "agent" } },
 	{ key = "jump", ids = { "proxyJump", "proxyCommand" } },
 	{ key = "forward", ids = { "localForwards", "remoteForwards", "dynamicForwards" } },
 	{ key = "login", ids = { "loginSteps", "loginTimeout" } },
 	{ key = "advanced", ids = { "remoteCommand", "defaultPath", "osc7Hook", "env", "keepalive", "x11", "multiplex", "useDefaults", "acceptNew", "confirmConnect", "extra" } },
 }
+
+local SEARCH_PATH = "main.toolbar.search.query"
 
 local function field_for(id)
 	for _, field in store.fields do
@@ -29,7 +31,7 @@ local function L(key) return i18n.t(key) end
 local function F(key, vars) return i18n.t(key, vars) end
 local function label(id) return L("f." .. id) end
 local function hint(id)
-	if id == "password" or id == "color" or id == "agent" or id == "x11" then return nil end
+	if id == "password" or id == "color" or id == "icon" or id == "agent" or id == "x11" then return nil end
 	return L("h." .. id)
 end
 local function color_name(color) return i18n.t(if color == "" then "color.none" else "color." .. color) end
@@ -67,7 +69,10 @@ local function focus_id(state, id)
 end
 
 local function fresh()
+	local ok_v, saved_view = pcall(tern.kv.get, "book_view")
+	local view_pref = if ok_v and (saved_view == "grid" or saved_view == "list") then saved_view else nil
 	return { sel = "", row = 1, query = "", quick = "", mode = "list" :: string, section = 1,
+		filter = "all" :: string, view = view_pref :: string?, inspectorOpen = nil :: boolean?,
 		values = {}, dirty = {}, secrets = {}, clear = {}, cursors = {}, resets = {},
 		collapsed = {}, focus = "", notice = "", isNew = false, confirmDiscard = false, lastWindow = nil :: string?,
 		pendingConnect = nil :: any, pendingMux = nil :: any, tools = nil :: any, discoveredKeys = nil :: any, generatingKey = false }
@@ -105,7 +110,7 @@ local function hydrate(state, profile)
 	state.draftId = (state.draftId or 0) + 1
 	for _, field in store.fields do
 		if field.kind ~= "secret" then
-			state.values[field.id] = if field.kind == "steps" then copy_steps(profile[field.id]) elseif field.kind == "bool" or field.kind == "color" then profile[field.id] else store.field_text(profile, field)
+			state.values[field.id] = if field.kind == "steps" then copy_steps(profile[field.id]) elseif field.kind == "bool" or field.kind == "color" or field.kind == "icon" then profile[field.id] else store.field_text(profile, field)
 		end
 	end
 	state.stepSeq = state.stepSeq or 0
@@ -239,6 +244,9 @@ function M.register(host_ctx: any)
 		state.quick = if type(saved.quick) == "string" then saved.quick else ""
 		state.mode = if saved.mode == "edit" or saved.mode == "quick" then saved.mode else "list"
 		state.section = math.clamp(tonumber(saved.section) or 1, 1, #SECTIONS)
+		state.filter = if saved.filter == "recent" or saved.filter == "live" or saved.filter == "tunnels" then saved.filter else "all"
+		if saved.view == "grid" or saved.view == "list" then state.view = saved.view end
+		if type(saved.inspectorOpen) == "boolean" then state.inspectorOpen = saved.inspectorOpen end
 		state.isNew = saved.isNew == true
 		if type(saved.collapsed) == "table" then
 			for k, v in saved.collapsed do
@@ -251,7 +259,7 @@ function M.register(host_ctx: any)
 			hydrate(state, profile)
 			for _, field in store.fields do
 				local value = if type(saved.values) == "table" then saved.values[field.id] else nil
-				if ((field.kind == "text" or field.kind == "lines" or field.kind == "port" or field.kind == "color") and type(value) == "string") or (field.kind == "bool" and type(value) == "boolean") then
+				if ((field.kind == "text" or field.kind == "lines" or field.kind == "port" or field.kind == "color" or field.kind == "icon") and type(value) == "string") or (field.kind == "bool" and type(value) == "boolean") then
 					state.values[field.id] = value
 					state.dirty[field.id] = type(saved.dirty) == "table" and saved.dirty[field.id] == true
 				end
@@ -270,7 +278,7 @@ function M.register(host_ctx: any)
 			end
 			-- Migrate the old single-field draft without importing any secret.
 			local old = store.fields[tonumber(saved.field) or 0]
-			if type(saved.values) ~= "table" and old and old.kind ~= "secret" and old.kind ~= "steps" and old.kind ~= "bool" and old.kind ~= "color" and type(saved.draft) == "string" then
+			if type(saved.values) ~= "table" and old and old.kind ~= "secret" and old.kind ~= "steps" and old.kind ~= "bool" and old.kind ~= "color" and old.kind ~= "icon" and type(saved.draft) == "string" then
 				state.values[old.id], state.dirty[old.id] = saved.draft, true
 				state.section = section_for(old.id)
 			end
@@ -298,13 +306,25 @@ function M.register(host_ctx: any)
 	end
 
 	local function button(text, act, class, key, opts)
-		return node("button", { text = text, key = key or (if not act:find("=", 1, true) then act else nil), class = "ssh-button " .. (class or ""),
+		return node("button", { text = text, key = key or (if type(act) == "string" and not act:find("=", 1, true) then act else nil), class = "ssh-button " .. (class or ""),
 			disabled = opts and opts.disabled or nil,
 			busy = opts and opts.busy or nil,
 			icon = opts and opts.icon or nil,
 			keys = opts and opts.keys or nil,
 			size = opts and opts.size or nil,
-			actions = { click = act } })
+			title = opts and opts.title or nil,
+			pressed = opts and opts.pressed,
+			menu = opts and opts.menu or nil,
+			attrs = opts and opts.attrs or nil,
+			actions = if act then { click = act } else nil })
+	end
+
+	local function squircle(icon_name, color, size_class)
+		local cls = "ssh-squircle" .. (if type(size_class) == "string" and size_class ~= "" then " " .. size_class else "")
+		local attrs = if type(color) == "string" and color ~= "" then { ["data-color"] = color } else nil
+		return node("div", { class = cls, attrs = attrs }, {
+			node("icon", { class = "ssh-squircle-ico", icon = icon_name }),
+		})
 	end
 
 	local function note(state)
@@ -326,6 +346,8 @@ function M.register(host_ctx: any)
 				host = p.host,
 				port = p.port,
 				color = p.color,
+				icon = p.icon,
+				resolvedIcon = store.resolve_icon(p),
 				confirmConnect = p.confirmConnect == true,
 				proxyJump = p.proxyJump,
 				forwardCount = fwd_count,
@@ -788,6 +810,7 @@ function M.register(host_ctx: any)
 				local value = state.values[field.id]
 				if field.kind == "bool" then candidate[field.id] = value == true
 				elseif field.kind == "color" then candidate[field.id] = value or ""
+				elseif field.kind == "icon" then candidate[field.id] = value or ""
 				elseif field.kind == "steps" then candidate[field.id] = copy_steps(value)
 				else
 					local err = store.apply(candidate, field, value or "")
@@ -895,45 +918,88 @@ function M.register(host_ctx: any)
 		return true
 	end
 
-	local function layout(state, book)
+	local function active_counts()
+		local counts = {}
+		for _, p in tern.pane.list() do
+			local id = launched[tostring(p.pane)]
+			if type(id) == "string" and id ~= "" then
+				counts[id] = (counts[id] or 0) + 1
+			end
+		end
+		local _, bg_counts = tunnels.counts()
+		for id, n in bg_counts do
+			counts[id] = (counts[id] or 0) + n
+		end
+		return counts
+	end
+
+	local function profile_has_tunnel(profile)
+		if has_forwards(profile) then return true end
+		local tun = tunnels.get(profile.id)
+		return tun ~= nil and tun.status ~= "error"
+	end
+
+	local function layout(state, book, active_arg)
 		local loaded = book or load_book()
+		local active = active_arg or active_counts()
 		local query = store.trim(state.query):lower()
-		local recent = if query == "" then store.recent_profiles(loaded) else {}
-		local groups, order, flat = {}, {}, {}
 		local all = store.profiles(loaded)
+		local all_recent = store.recent_profiles(loaded)
+		local live_total, tunnel_total = 0, 0
+		for _, p in all do
+			if (active[p.id] or 0) > 0 then live_total += 1 end
+			if profile_has_tunnel(p) then tunnel_total += 1 end
+		end
+		local counts = {
+			total = #all,
+			recent = #all_recent,
+			live = live_total,
+			tunnels = tunnel_total,
+		}
+		local filter = state.filter or "all"
+		local groups, order, flat, recent = {}, {}, {}, {}
+		if filter == "recent" then
+			for _, profile in all_recent do
+				if matches(profile, query) then
+					table.insert(recent, profile)
+					table.insert(flat, profile)
+				end
+			end
+			return flat, recent, order, groups, #all, counts, active
+		end
 		for _, profile in all do
-			if matches(profile, query) then
+			local pass_filter = filter == "all"
+				or (filter == "live" and (active[profile.id] or 0) > 0)
+				or (filter == "tunnels" and profile_has_tunnel(profile))
+			if pass_filter and matches(profile, query) then
 				local key = profile.group
 				if not groups[key] then groups[key] = {}; table.insert(order, key) end
 				table.insert(groups[key], profile)
 			end
-		end
-		if not (state.collapsed and state.collapsed["recent"]) then
-			for _, profile in recent do table.insert(flat, profile) end
 		end
 		for _, key in order do
 			if not (state.collapsed and state.collapsed["grp:" .. key]) then
 				for _, profile in groups[key] do table.insert(flat, profile) end
 			end
 		end
-		return flat, recent, order, groups, #all
+		return flat, recent, order, groups, #all, counts, active
 	end
 
-	local function sync(state, book)
-		local flat, recent, order, groups, total = layout(state, book)
-		if #flat == 0 then return flat, recent, order, groups, total end
+	local function sync(state, book, active_arg)
+		local flat, recent, order, groups, total, counts, active = layout(state, book, active_arg)
+		if #flat == 0 then return flat, recent, order, groups, total, counts, active end
 		if state.row >= 1 and state.row <= #flat and flat[state.row].id == state.sel then
-			return flat, recent, order, groups, total
+			return flat, recent, order, groups, total, counts, active
 		end
 		for index, profile in flat do
 			if profile.id == state.sel then
 				state.row = index
-				return flat, recent, order, groups, total
+				return flat, recent, order, groups, total, counts, active
 			end
 		end
 		state.row = math.clamp(state.row, 1, #flat)
 		state.sel = flat[state.row].id
-		return flat, recent, order, groups, total
+		return flat, recent, order, groups, total, counts, active
 	end
 
 	local function import_config(state, cx)
@@ -968,9 +1034,18 @@ function M.register(host_ctx: any)
 		cx:toast("success", L("ui.copyCmd"), state.notice)
 	end
 
-	local function quick_connect(state, cx, save)
-		local spec, err = ssh.parse_target(state.quick)
-		if err then state.notice = err; return end
+	local function copy_target(state, cx)
+		local profile = current(state)
+		if not profile then return end
+		local target = store.target(profile)
+		cx:copy(target)
+		state.notice = L("ui.book.targetCopied")
+		cx:toast("success", L("ui.book.copied"), target)
+	end
+
+	local function quick_connect_raw(state, cx, target_text, save)
+		local spec, err = ssh.parse_target(target_text)
+		if err then state.notice = err; return false end
 		local profile
 		if save then
 			profile = store.create({ name = spec.host, host = spec.host, user = spec.user, port = spec.port, group = L("ui.quickGroup") })
@@ -988,6 +1063,11 @@ function M.register(host_ctx: any)
 		end
 		if save then state.mode, state.quick = "list", "" end
 		go(state, cx, profile.id, "shell", "tab", nil, true)
+		return true
+	end
+
+	local function quick_connect(state, cx, save)
+		quick_connect_raw(state, cx, state.quick, save)
 	end
 
 	local function start_tunnel_with_askpass(state, cx, profile, book, askpass, wk)
@@ -1109,207 +1189,523 @@ function M.register(host_ctx: any)
 		state.mode = "list"
 	end
 
-	local function native_input(state, id, text, kind, placeholder, aria, slot)
+	local function native_input(state, id, text, kind, placeholder, aria, slot, class_override)
 		local secret = kind == "password"
 		return node(if kind == "editor" then "textarea" else "input", {
 			key = id, value = if secret then nil else text, secret = if secret then slot else nil,
 			reset = if secret then state.resets[slot] or 0 else nil,
 			placeholder = placeholder or "", aria = aria or placeholder,
+			class = class_override,
 		})
 	end
 
-	local function toolbar(state)
-		return node("col", { key = "toolbar", role = "ssh.toolbar" }, {
-			el("div", "ssh-toolbar-top", {
-				el("div", "ssh-brand", { el("span", "ssh-strong", nil, "SSH"), el("span", "ssh-muted", nil, L("ui.brand")) }),
-				el("div", "ssh-actions", {
-					button(L("ui.new"), "new", "primary", nil, { icon = "plus", keys = { "n" } }),
-					button(L("ui.quick"), "quick", nil, nil, { icon = "terminal", keys = { "q" } }),
-					button(L("ui.import"), "import", nil, nil, { icon = "folder-open", keys = { "i" } }),
-					button(L("ui.export"), "export", nil, nil, { icon = "copy", keys = { "o" } }),
+	local function effective_view(state, narrow)
+		if state.view == "grid" or state.view == "list" then
+			return state.view
+		end
+		return if narrow then "list" else "grid"
+	end
+
+	local function filter_pill(key_id, label_text, count, active_filter, show_dot)
+		local is_active = active_filter == key_id
+		local kids = {}
+		if show_dot then
+			table.insert(kids, el("span", "ssh-dot ok"))
+		end
+		table.insert(kids, el("span", "ssh-pill-label", nil, label_text))
+		if count ~= nil then
+			table.insert(kids, el("span", "ssh-pill-count", nil, tostring(count)))
+		end
+		return node("button", {
+			key = "f-" .. key_id,
+			class = "ssh-filter-pill" .. (if is_active then " active" else ""),
+			pressed = is_active,
+			actions = { click = "filter=" .. key_id },
+		}, kids)
+	end
+
+	local function toolbar(state, cur_view)
+		local search_children = {
+			node("icon", { class = "ssh-search-ico", icon = "search" }),
+			native_input(state, "query", state.query, "input", L("ui.book.searchOrConnect"), L("ui.searchAria"), nil, "ssh-search-input"),
+		}
+		if state.query ~= "" then
+			table.insert(search_children, node("button", {
+				key = "clear",
+				class = "ssh-search-clear",
+				icon = "x",
+				title = L("ui.cancel"),
+				actions = { click = "clear-query" },
+			}))
+		else
+			table.insert(search_children, el("div", "ssh-search-hints", {
+				node("kbd", { class = "ssh-kbd", text = "/" }),
+				node("kbd", { class = "ssh-kbd", text = "↵" }),
+			}))
+		end
+
+		return node("div", { key = "toolbar", role = "ssh.toolbar", class = "ssh-topbar" }, {
+			node("div", { key = "search", class = "ssh-search-box" }, search_children),
+			el("div", "ssh-top-controls", {
+				el("div", "ssh-view-seg", {
+					node("button", {
+						key = "view-grid",
+						class = "ssh-seg-btn" .. (if cur_view == "grid" then " active" else ""),
+						icon = "grid",
+						title = L("ui.book.viewGrid"),
+						pressed = cur_view == "grid",
+						actions = { click = "view=grid" },
+					}),
+					node("button", {
+						key = "view-list",
+						class = "ssh-seg-btn" .. (if cur_view == "list" then " active" else ""),
+						icon = "list",
+						title = L("ui.book.viewList"),
+						pressed = cur_view == "list",
+						actions = { click = "view=list" },
+					}),
 				}),
+				button(L("ui.new"), "new", "ssh-top-btn", nil, { icon = "plus" }),
+				button(L("ui.import"), "import", "ssh-top-btn", nil, { icon = "download" }),
+				button(L("ui.export"), "export", "ssh-top-btn", nil, { icon = "copy" }),
 			}),
-			node("col", { key = "search", role = "ssh.search" }, { native_input(state, "query", state.query, "input", L("ui.search"), L("ui.searchAria")) }),
 		})
 	end
 
-	local function active_counts()
-		local counts = {}
-		for _, p in tern.pane.list() do
-			local id = launched[tostring(p.pane)]
-			if type(id) == "string" and id ~= "" then
-				counts[id] = (counts[id] or 0) + 1
-			end
-		end
-		local _, bg_counts = tunnels.counts()
-		for id, n in bg_counts do
-			counts[id] = (counts[id] or 0) + n
-		end
-		return counts
+	local function filter_bar(state, counts)
+		local cur_filter = state.filter or "all"
+		local filter_pills = {
+			filter_pill("all", L("ui.book.filterAll"), counts.total, cur_filter, false),
+			filter_pill("recent", L("ui.recent"), if counts.recent > 0 then counts.recent else nil, cur_filter, false),
+			filter_pill("live", L("ui.book.filterLive"), counts.live, cur_filter, counts.live > 0),
+			filter_pill("tunnels", L("ui.book.filterTunnels"), counts.tunnels, cur_filter, false),
+		}
+		return node("div", { key = "filters", class = "ssh-filter-bar" }, {
+			el("div", "ssh-filter-pills", filter_pills),
+			el("div", "ssh-runtime-meta", nil, if state.remoteHost then L("ui.book.remoteOpenSsh") else L("ui.book.localOpenSsh")),
+		})
 	end
 
-	local function sidebar(state, flat, recent, order, groups, total)
-		local active = active_counts()
-		local children = { el("div", "ssh-sidebar-heading", nil, F("ui.connections", { n = total })) }
+	local function host_browser(state, flat, recent, order, groups, total, active, cur_view)
+		local children = {}
 		local flat_idx = 0
 		local group_idx = 0
-		local can_drag = state.query == ""
+		local cur_filter = state.filter or "all"
+		local can_drag = state.query == "" and cur_filter == "all"
+		local drag_axis = if cur_view == "grid" then "both" else "y"
 		state.groupByKey = {}
-		local function group(title, profiles, fold_key, is_recent, group_name)
+
+		local function render_card(profile, allow_drag)
+			flat_idx += 1
+			local is_selected = flat_idx == state.row and profile.id == state.sel
+			local live_count = active[profile.id] or 0
+			local tun = tunnels.get(profile.id)
+			local tun_running = tun ~= nil and (tun.status == "active" or tun.status == "starting" or tun.status == "reconnecting")
+			local title_text = if profile.name ~= "" then profile.name else L("ui.unnamed")
+			local row_val = tostring(flat_idx) .. ":" .. profile.id
+
+			local head_children = {
+				el("span", "ssh-card-name", nil, title_text),
+			}
+			if live_count > 0 then
+				table.insert(head_children, el("span", "ssh-live-pill", {
+					el("span", "ssh-dot ok"),
+					el("span", "", nil, F("ui.book.liveBadge", { n = live_count })),
+				}))
+			end
+			if tun_running then
+				table.insert(head_children, el("span", "ssh-tunnel-pill active", {
+					el("span", "ssh-dot ok"),
+					el("span", "", nil, L("ui.book.tunnelPill")),
+				}))
+			elseif has_forwards(profile) then
+				table.insert(head_children, el("span", "ssh-tunnel-pill", nil, L("ui.book.tunnelPill")))
+			end
+
+			return node("div", {
+				key = profile.id,
+				class = "ssh-card" .. (if is_selected then " selected" else ""),
+				selected = is_selected,
+				draggable = allow_drag,
+				dragAxis = drag_axis,
+			}, {
+				node("button", {
+					key = "main",
+					class = "ssh-card-main",
+					attrs = { ["aria-label"] = title_text .. " " .. store.target(profile) },
+					actions = { click = "pick=" .. row_val, dblclick = "go=" .. row_val },
+				}, {
+					squircle(store.resolve_icon(profile), profile.color, if cur_view == "list" then "sm" else ""),
+					el("div", "ssh-card-body", {
+						el("div", "ssh-card-head", head_children),
+						el("div", "ssh-card-target", nil, store.target(profile)),
+					}),
+				}),
+				el("div", "ssh-card-quick", {
+					node("button", {
+						key = "q-term",
+						class = "ssh-qbtn",
+						icon = "terminal",
+						title = L("ui.connect"),
+						actions = { click = "go=" .. row_val },
+					}),
+					node("button", {
+						key = "q-sftp",
+						class = "ssh-qbtn",
+						icon = "folder",
+						title = "SFTP",
+						actions = { click = "sftp-row=" .. row_val },
+					}),
+				}),
+			})
+		end
+
+		local function render_group(title, profiles, fold_key, is_flat_group, group_name)
 			if #profiles == 0 then return end
 			local col_key = fold_key
-			if not is_recent then
+			if not is_flat_group then
 				group_idx += 1
 				col_key = "g" .. tostring(group_idx)
 				state.groupByKey[col_key] = group_name
 			end
-			local allow_drag = can_drag and not is_recent
-			local folded = state.collapsed and state.collapsed[fold_key] == true
-			local chevron = if folded then "▸ " else "▾ "
+			local allow_drag = can_drag and not is_flat_group
+			local folded = not is_flat_group and state.collapsed and state.collapsed[fold_key] == true
 			local rows = {
 				node("button", {
 					key = "head-" .. col_key,
 					class = "ssh-group-heading",
-					text = chevron .. title .. "  " .. #profiles,
 					drop = if allow_drag then "drop-group" else nil,
 					attrs = { ["aria-expanded"] = if folded then "false" else "true" },
-					actions = { click = "fold=" .. fold_key },
+					actions = if not is_flat_group then { click = "fold=" .. fold_key } else nil,
+				}, {
+					if not is_flat_group then node("icon", { class = "ssh-group-chev", icon = if folded then "chev-r" else "chev" }) else el("span", "ssh-empty"),
+					el("span", "ssh-group-title", nil, title),
+					el("span", "ssh-group-count", nil, tostring(#profiles)),
 				}),
 			}
 			if not folded then
 				local item_rows = {}
 				for _, profile in profiles do
-					flat_idx += 1
-					local live_count = active[profile.id] or 0
-					local head_children = {
-						el("div", "ssh-profile-name", nil, if profile.name ~= "" then profile.name else L("ui.unnamed")),
-					}
-					if live_count > 0 then
-						table.insert(head_children, el("span", "ssh-profile-live", nil, "●" .. (if live_count > 1 then " " .. tostring(live_count) else "")))
-					end
-					local row_val = tostring(flat_idx) .. ":" .. profile.id
-					table.insert(item_rows, node("button", {
-						key = profile.id,
-						class = "ssh-profile " .. (if flat_idx == state.row then "selected" else ""),
-						draggable = allow_drag,
-						attrs = { ["aria-label"] = profile.name .. " " .. store.target(profile), ["data-color"] = profile.color },
-						actions = { click = "pick=" .. row_val, dblclick = "go=" .. row_val },
-					}, {
-						el("div", "ssh-profile-row", head_children),
-						el("div", "ssh-profile-target", nil, store.target(profile)),
-					}))
+					table.insert(item_rows, render_card(profile, allow_drag))
 				end
 				table.insert(rows, node("col", {
 					key = "items",
 					role = "ssh.group-items",
+					class = if cur_view == "grid" then "ssh-cards-grid" else "ssh-cards-list",
 					drop = if allow_drag then "reorder-profile" else nil,
 				}, item_rows))
 			end
 			table.insert(children, node("col", { key = col_key, role = "ssh.group" }, rows))
 		end
-		group(L("ui.recent"), recent, "recent", true, nil)
-		for _, key in order do group((if key == "" then L("ui.ungrouped") else key), groups[key], "grp:" .. key, false, key) end
-		if total == 0 or (state.query ~= "" and #flat == 0 and #recent == 0 and #order == 0) then
-			table.insert(children, el("div", "ssh-empty-state", nil, if state.query ~= "" then L("ui.noMatch") else L("ui.none")))
+
+		if cur_filter == "recent" then
+			render_group(L("ui.recent"), recent, "recent", true, nil)
+		else
+			for _, gkey in order do
+				render_group(if gkey == "" then L("ui.ungrouped") else gkey, groups[gkey], "grp:" .. gkey, false, gkey)
+			end
 		end
-		return node("col", { key = "sidebar", role = "ssh.sidebar" }, children)
+
+		if total == 0 then
+			table.insert(children, el("div", "ssh-empty-hero", {
+				squircle("server", "", "xl"),
+				el("div", "ssh-empty-title", nil, L("ui.heroTitle")),
+				el("div", "ssh-empty-body", nil, L("ui.heroBody")),
+				el("div", "ssh-actions", {
+					button(L("ui.new"), "new", "primary", nil, { icon = "plus" }),
+					button(L("ui.import"), "import", nil, nil, { icon = "download" }),
+				}),
+			}))
+		elseif #flat == 0 and #order == 0 then
+			local trimmed_query = store.trim(state.query)
+			local quick_spec = if trimmed_query ~= "" then select(1, ssh.parse_target(trimmed_query)) else nil
+			if quick_spec then
+				local target_str = (if quick_spec.user ~= "" then quick_spec.user .. "@" else "") .. quick_spec.host .. (if quick_spec.port ~= 22 then ":" .. tostring(quick_spec.port) else "")
+				table.insert(children, el("div", "ssh-quick-banner", {
+					squircle("terminal", "blue", "lg"),
+					el("div", "ssh-quick-banner-body", {
+						el("div", "ssh-quick-banner-title", nil, F("ui.book.quickConnectReady", { target = target_str })),
+						el("div", "ssh-quick-banner-sub", nil, L("ui.book.quickConnectSub")),
+					}),
+					el("div", "ssh-actions", {
+						button(L("ui.connectOnce"), "search-quick-go", "primary", nil, { keys = { "↵" } }),
+						button(L("ui.saveConnect"), "search-quick-save"),
+					}),
+				}))
+			else
+				local msg = if state.query ~= "" then L("ui.noMatch")
+					elseif cur_filter == "live" then L("ui.book.noLive")
+					elseif cur_filter == "tunnels" then L("ui.book.noTunnels")
+					elseif cur_filter == "recent" then L("ui.book.noRecent")
+					else L("ui.none")
+				table.insert(children, el("div", "ssh-empty-filtered", {
+					el("div", "ssh-empty-body", nil, msg),
+					if state.query ~= "" or cur_filter ~= "all" then button(L("ui.book.clearFilter"), "clear-query") else el("div", "ssh-empty"),
+				}))
+			end
+		end
+
+		return node("col", { key = "browser", role = "ssh.browser" }, children)
 	end
 
 	local function fact(label_text, value)
 		return el("div", "ssh-fact", { el("div", "ssh-fact-label", nil, label_text), el("div", "ssh-fact-value", nil, if value == "" then "—" else value) })
 	end
 
-	local function tunnel_status_label(tun)
-		if tun.status == "active" then
-			return L("ui.book.tunnelActive")
-		elseif tun.status == "starting" then
-			return L("ui.book.connecting")
-		elseif tun.status == "reconnecting" then
-			return L("ui.book.reconnecting")
-		end
-		local err = if type(tun.error) == "string" and tun.error ~= "" then tun.error else L("ui.book.tunnelFailed")
-		return F("ui.book.error", { error = err })
+	local function kv_row(label_text, value, mono)
+		return el("div", "ssh-kv-row", {
+			el("span", "ssh-kv-label", nil, label_text),
+			el("span", "ssh-kv-value" .. (if mono then " mono" else ""), nil, if value == "" then "—" else value),
+		})
 	end
 
-	local function details(state, book)
+	local function compact_forward_label(kind: string, raw: string): string
+		local rule = store.trim(raw)
+		if kind == "D" then
+			local port = rule:match("(%d+)$")
+			return if port then ("SOCKS :" .. port) else ("D " .. rule)
+		end
+		local parts = {}
+		for part in rule:gmatch("[^:]+") do table.insert(parts, part) end
+		local bind_port, dest_host, dest_port
+		if #parts == 3 then
+			bind_port, dest_host, dest_port = parts[1], parts[2], parts[3]
+		elseif #parts == 4 then
+			bind_port, dest_host, dest_port = parts[2], parts[3], parts[4]
+		end
+		if bind_port and dest_host and dest_port then
+			local dst = if dest_host == "localhost" or dest_host == "127.0.0.1" then (":" .. dest_port) else (dest_host .. ":" .. dest_port)
+			local prefix = if kind == "R" then "R " else ""
+			return prefix .. ":" .. bind_port .. " → " .. dst
+		end
+		return kind .. " " .. rule
+	end
+
+	local function auth_summary(profile): (string, boolean)
+		local id_path = store.trim(profile.identity)
+		if id_path ~= "" then
+			local base = id_path:match("([^/\\]+)$") or id_path
+			return base, true
+		end
+		if profile.password then
+			return L("ui.authPassword"), false
+		end
+		return L("ui.authAgent"), false
+	end
+
+	local function inspector(state, book, active)
 		local profile = current(state, book)
-		if not profile then return node("col", { key = "detail", role = "ssh.detail" }, { el("div", "ssh-empty-state", {
-			el("div", "ssh-detail-title", nil, L("ui.heroTitle")), el("div", "ssh-muted", nil, L("ui.heroBody")),
-			button(L("ui.new"), "new", "primary", nil, { icon = "plus" }),
-		}) }) end
-		local rules = format_forwards(profile)
-		local forwards_value = if #rules == 0 then L("ui.noForwards")
-			elseif #rules <= 2 then table.concat(rules, " · ")
-			else F("ui.forwardCount", { n = #rules }) .. " (" .. rules[1] .. ", …)"
-		local hops = ssh.jump_chain_labels(profile, book)
-		local chain_text = if #hops > 2 then table.concat(hops, " → ") else nil
+		if not profile then return nil end
+		local title_text = if profile.name ~= "" then profile.name else L("ui.unnamed")
+		local target_text = store.target(profile)
 		local tun = tunnels.get(profile.id)
-		local facts = {
-			fact(L("ui.host"), profile.host), fact(L("ui.port"), tostring(profile.port)), fact(L("ui.user"), if profile.user == "" then L("ui.localUser") else profile.user),
-			fact(L("ui.auth"), if profile.password then L("ui.authPassword") elseif profile.identity ~= "" then L("ui.authKey") else L("ui.authAgent")),
-			fact(L("ui.jump"), if chain_text then chain_text elseif profile.proxyJump ~= "" then profile.proxyJump elseif profile.proxyCommand ~= "" then L("ui.proxy") else L("ui.direct")),
-			fact(L("ui.forwards"), forwards_value),
-			fact(L("ui.scripts"), if #(profile.loginSteps or {}) == 0 then L("ui.scriptsOff") else F("ui.stepCount", { n = #profile.loginSteps })),
-			fact(L("ui.multiplex"), if profile.multiplex then L("ui.on") else L("ui.off")),
+		local tun_running = tun ~= nil and (tun.status == "active" or tun.status == "starting" or tun.status == "reconnecting")
+		local live_count = active[profile.id] or 0
+
+		local overflow_menu = {
+			{ id = "below", label = L("ui.below"), keys = "w" },
+			{ id = "forwards", label = L("ui.forwardOnly"), keys = "f" },
+			{ id = "tools", label = L("ui.book.inspect"), keys = "p" },
+			{ id = "copy-cmd", label = L("ui.copyCmd"), keys = "y" },
+			{ id = "duplicate", label = L("ui.duplicate"), keys = "d" },
+			"-",
+			{ id = "move-up", label = L("ui.up"), keys = "[" },
+			{ id = "move-down", label = L("ui.down"), keys = "]" },
+			"-",
+			{ id = "delete", label = L("ui.delete"), keys = "x", destructive = true },
+		}
+
+		local sub_children = {
+			node("button", {
+				key = "copy-target",
+				class = "ssh-insp-target",
+				text = target_text,
+				title = L("ui.book.copyTarget"),
+				actions = { click = "copy-target" },
+			}),
+		}
+		if profile.group ~= "" then
+			table.insert(sub_children, el("span", "ssh-group-pill", nil, profile.group))
+		end
+
+		local children = {
+			el("div", "ssh-insp-head", {
+				squircle(store.resolve_icon(profile), profile.color, "lg"),
+				el("div", "ssh-insp-title-wrap", {
+					el("div", "ssh-insp-title", nil, title_text),
+					el("div", "ssh-insp-sub", sub_children),
+				}),
+				el("div", "ssh-insp-head-acts", {
+					node("button", {
+						key = "more",
+						class = "ssh-icon-btn",
+						icon = "more",
+						title = L("ui.book.moreActions"),
+						menu = overflow_menu,
+					}),
+					node("button", {
+						key = "close-insp",
+						class = "ssh-icon-btn",
+						icon = "x",
+						title = L("ui.book.closeInspector"),
+						actions = { click = "close-inspector" },
+					}),
+				}),
+			}),
+			button(L("ui.connectBtn"), "connect", "primary ssh-insp-connect", "connect", { keys = { "↵" } }),
+			el("div", "ssh-insp-sec-row", {
+				button(L("ui.book.splitBtn"), "beside", "ssh-insp-sec-btn", "beside", { icon = "columns", title = L("ui.beside") }),
+				button("SFTP", "sftp", "ssh-insp-sec-btn", "sftp", { icon = "folder" }),
+				button(
+					L("ui.book.tunnelBtn"),
+					if tunnels.supported() then "bg-tunnel" else "forwards",
+					"ssh-insp-sec-btn" .. (if tun_running then " active-tunnel" else ""),
+					"tunnel",
+					{ icon = "link", title = if tun_running then L("ui.bgTunnelStop") else L("ui.bgTunnelStart") }
+				),
+				button(L("ui.edit"), "edit", "ssh-insp-sec-btn", "edit", { icon = "pen" }),
+			}),
+		}
+
+		-- Visual Jump Route Chain
+		local hops = ssh.jump_chain_labels(profile, book)
+		local route_hops = nil
+		if #hops > 2 then
+			route_hops = hops
+		elseif store.trim(profile.proxyCommand) ~= "" then
+			route_hops = { L("ui.ssh.local"), L("ui.proxy"), title_text }
+		end
+		if route_hops then
+			local chain_nodes = {}
+			for idx, hop in route_hops do
+				if idx > 1 then
+					table.insert(chain_nodes, el("span", "ssh-route-arrow", nil, "→"))
+				end
+				table.insert(chain_nodes, el("span", "ssh-route-hop", nil, hop))
+			end
+			table.insert(children, el("div", "ssh-insp-section", {
+				el("div", "ssh-insp-sec-title", nil, L("ui.book.routeSection")),
+				el("div", "ssh-route-chain", chain_nodes),
+			}))
+		end
+
+		-- Compact Port Forwards
+		local fwd_entries = {}
+		for _, r in profile.localForwards or {} do table.insert(fwd_entries, compact_forward_label("L", r)) end
+		for _, r in profile.remoteForwards or {} do table.insert(fwd_entries, compact_forward_label("R", r)) end
+		for _, r in profile.dynamicForwards or {} do table.insert(fwd_entries, compact_forward_label("D", r)) end
+		if #fwd_entries > 0 or tun ~= nil then
+			local fwd_rows = {}
+			local status_dot_cls = if tun and tun.status == "active" then "ok"
+				elseif tun and (tun.status == "starting" or tun.status == "reconnecting") then "warn"
+				elseif tun and tun.status == "error" then "bad"
+				else nil
+			local status_txt = if tun and tun.status == "active" then L("ui.book.forwardActive")
+				elseif tun and tun.status == "starting" then L("ui.book.connecting")
+				elseif tun and tun.status == "reconnecting" then L("ui.book.reconnecting")
+				elseif tun and tun.status == "error" then L("ui.book.tunnelFailed")
+				else L("ui.book.forwardIdle")
+			for _, label_str in fwd_entries do
+				local status_children = {}
+				if status_dot_cls then
+					table.insert(status_children, el("span", "ssh-dot " .. status_dot_cls))
+				end
+				table.insert(status_children, el("span", "", nil, status_txt))
+				table.insert(fwd_rows, el("div", "ssh-fwd-row", {
+					el("span", "ssh-fwd-rule", nil, label_str),
+					el("span", "ssh-fwd-status" .. (if status_dot_cls then " " .. status_dot_cls else ""), status_children),
+				}))
+			end
+			if tun and tun.status == "error" and type(tun.error) == "string" and tun.error ~= "" then
+				table.insert(fwd_rows, el("div", "ssh-fwd-error", nil, tun.error))
+			end
+			table.insert(children, el("div", "ssh-insp-section", {
+				el("div", "ssh-insp-sec-title", nil, L("ui.book.forwardsSection")),
+				el("div", "ssh-fwd-list", fwd_rows),
+			}))
+		end
+
+		-- Borderless Key-Value Details
+		local auth_val, auth_mono = auth_summary(profile)
+		local kv_rows = {
+			kv_row(L("ui.auth"), auth_val, auth_mono),
 		}
 		if type(profile.defaultPath) == "string" and profile.defaultPath ~= "" then
-			table.insert(facts, fact(L("ui.book.defaultPath"), profile.defaultPath))
+			table.insert(kv_rows, kv_row(L("ui.book.defaultPath"), profile.defaultPath, true))
+		end
+		table.insert(kv_rows, kv_row(L("ui.book.controlMaster"), if profile.multiplex then L("ui.on") else L("ui.off"), false))
+		if #(profile.loginSteps or {}) > 0 then
+			table.insert(kv_rows, kv_row(L("ui.scripts"), F("ui.stepCount", { n = #profile.loginSteps }), false))
 		end
 		if profile.confirmConnect == true then
-			table.insert(facts, fact(L("ui.book.confirm"), L("ui.on")))
+			table.insert(kv_rows, kv_row(L("ui.book.confirm"), L("ui.on"), false))
 		end
-		if tun then
-			table.insert(facts, fact(L("ui.bgTunnel"), tunnel_status_label(tun)))
+		if live_count > 0 then
+			table.insert(kv_rows, kv_row(L("ui.book.liveSessions"), F("ui.book.sessionsActive", { n = live_count }), false))
 		end
-		local footer_primary = {
-			button(L("ui.edit"), "edit", nil, nil, { icon = "pen", keys = { "e" } }),
-			button(L("ui.duplicate"), "duplicate", nil, nil, { keys = { "d" } }),
-			button(L("ui.copyCmd"), "copy-cmd", nil, nil, { icon = "copy", keys = { "y" } }),
-			button(L("ui.forwardOnly"), "forwards", nil, nil, { keys = { "f" } }),
-			button(L("ui.book.inspect"), "tools", nil, nil, { icon = "search", keys = { "p" } }),
-		}
-		if has_forwards(profile) and tunnels.supported() then
-			local running = tun ~= nil and tun.status ~= "error"
-			table.insert(footer_primary, button(
-				if running then L("ui.bgTunnelStop") else L("ui.bgTunnelStart"),
-				"bg-tunnel",
-				if tun and tun.status ~= "error" then "danger" else nil,
-				nil,
-				{ icon = "link", keys = { "t" } }
-			))
-		end
-		local detail_children = {
-			el("div", "ssh-eyebrow", nil, if profile.group ~= "" then profile.group else L("ui.ungrouped")),
-			el("div", "ssh-detail-title", nil, profile.name),
-			el("div", "ssh-target", nil, store.target(profile)),
-		}
-		if chain_text then
-			table.insert(detail_children, el("div", "ssh-hint", nil, F("ui.book.chain", { chain = chain_text })))
-		end
-		table.insert(detail_children, el("div", "ssh-actions ssh-connect-actions", {
-			button(L("ui.connect"), "connect", "primary", nil, { icon = "terminal", keys = { "↵" } }),
-			button(L("ui.beside"), "beside", nil, nil, { keys = { "b" } }),
-			button(L("ui.below"), "below", nil, nil, { keys = { "w" } }),
-			button("SFTP", "sftp", nil, nil, { icon = "folder", keys = { "s" } }),
+		table.insert(children, el("div", "ssh-insp-section", {
+			el("div", "ssh-insp-sec-title", nil, L("ui.book.detailsSection")),
+			el("div", "ssh-kv-list", kv_rows),
 		}))
-		table.insert(detail_children, el("div", "ssh-facts", facts))
-		table.insert(detail_children, el("div", "ssh-detail-footer", {
-			el("div", "ssh-actions", footer_primary),
-			el("div", "ssh-actions", {
-				button(L("ui.up"), "move-up", nil, nil, { keys = { "[" } }),
-				button(L("ui.down"), "move-down", nil, nil, { keys = { "]" } }),
-				button(L("ui.delete"), "delete", "danger", nil, { icon = "trash", keys = { "x" } }),
-			}),
-		}))
-		table.insert(detail_children, el("div", "ssh-local-note", nil, L("ui.localNote")))
-		return node("col", { key = "detail", role = "ssh.detail" }, detail_children)
+
+		table.insert(children, el("div", "ssh-local-note", nil, L("ui.localNote")))
+		return node("col", { key = "inspector", role = "ssh.inspector" }, children)
 	end
 
-	local function list_view(state, book_arg)
+	local function keycap_dock()
+		local function hint_item(keys_text, label_text)
+			return el("span", "ssh-dock-item", {
+				node("kbd", { class = "ssh-kbd", text = keys_text }),
+				el("span", "ssh-dock-lbl", nil, label_text),
+			})
+		end
+		return stack({
+			el("div", "ssh-dock-bar", {
+				hint_item("↵", L("ui.connectBtn")),
+				el("span", "ssh-dock-sep", nil, "·"),
+				hint_item("⇧↵", L("ui.book.splitBtn")),
+				el("span", "ssh-dock-sep", nil, "·"),
+				hint_item("S", "SFTP"),
+				el("span", "ssh-dock-sep", nil, "·"),
+				hint_item("E", L("ui.edit")),
+				el("span", "ssh-dock-sep", nil, "·"),
+				hint_item("/", L("ui.book.dockSearch")),
+			}),
+		})
+	end
+
+	local function list_view(state, book_arg, narrow)
 		local book = book_arg or load_book()
-		local flat, recent, order, groups, total = sync(state, book)
-		return stack({ toolbar(state), node("row", { key = "shell", role = "ssh.shell" }, { sidebar(state, flat, recent, order, groups, total), details(state, book) }), note(state) }),
-			stack({ el("div", "ssh-status", nil, L("ui.status")) }), nil
+		local flat, recent, order, groups, total, counts, active = sync(state, book)
+		local cur_view = effective_view(state, narrow)
+		local insp_node = nil
+		local show_insp = current(state, book) ~= nil and (if state.inspectorOpen ~= nil then state.inspectorOpen else not narrow)
+		if show_insp then
+			insp_node = inspector(state, book, active)
+		end
+		local workspace_children = {
+			node("col", { key = "content", class = "ssh-content-pane" }, {
+				filter_bar(state, counts),
+				node("col", { key = "scroll", class = "ssh-browser-scroll" }, {
+					host_browser(state, flat, recent, order, groups, total, active, cur_view),
+					note(state),
+				}),
+			}),
+		}
+		if insp_node then
+			if narrow then
+				table.insert(workspace_children, node("div", {
+					key = "insp-backdrop",
+					class = "ssh-insp-backdrop",
+					actions = { click = "close-inspector" },
+				}))
+			end
+			table.insert(workspace_children, insp_node)
+		end
+		return node("col", { class = "ssh-list-root" }, {
+			toolbar(state, cur_view),
+			node("row", { key = "shell", role = "ssh.shell", class = if insp_node then "has-inspector" else "no-inspector" }, workspace_children),
+		}), keycap_dock(), nil
 	end
 
 	local function login_rows(state, profile)
@@ -1364,6 +1760,36 @@ function M.register(host_ctx: any)
 			local controls = {}
 			if field.kind == "bool" then
 				table.insert(controls, node("button", { key = "toggle", class = "ssh-checkbox", toggle = id, checked = state.values[id] == true, text = label(id) }))
+			elseif field.kind == "icon" then
+				local auto_preview_profile = {
+					icon = "",
+					proxyJump = tostring(state.values.proxyJump or ""),
+					proxyCommand = tostring(state.values.proxyCommand or ""),
+					localForwards = if store.trim(tostring(state.values.localForwards or "")) ~= "" then { "x" } else {},
+					remoteForwards = if store.trim(tostring(state.values.remoteForwards or "")) ~= "" then { "x" } else {},
+					dynamicForwards = if store.trim(tostring(state.values.dynamicForwards or "")) ~= "" then { "x" } else {},
+				}
+				local auto_icon = store.resolve_icon(auto_preview_profile)
+				local chosen_icon = tostring(state.values[id] or "")
+				local icon_buttons = {
+					node("button", {
+						key = "i-auto",
+						class = "ssh-icon-opt auto" .. (if chosen_icon == "" then " chosen" else ""),
+						icon = auto_icon,
+						text = L("ui.book.iconAuto"),
+						actions = { click = "icon=" },
+					}),
+				}
+				for idx, ic in store.icons do
+					table.insert(icon_buttons, node("button", {
+						key = "i-" .. tostring(idx),
+						class = "ssh-icon-opt" .. (if chosen_icon == ic then " chosen" else ""),
+						icon = ic,
+						title = ic,
+						actions = { click = "icon=" .. ic },
+					}))
+				end
+				table.insert(controls, el("div", "ssh-icon-picker", icon_buttons))
 			elseif field.kind == "color" then
 				local swatches = {}
 				for index, color in store.colors do
@@ -1440,6 +1866,14 @@ function M.register(host_ctx: any)
 			table.insert(tabs, button(L("sec." .. section.key), "section=" .. index, if index == state.section then "section-active" else "section"))
 		end
 		local heading = if state.isNew then L("ui.newProfile") else L("ui.editProfile")
+		local preview_profile = {
+			icon = tostring(state.values.icon or ""),
+			proxyJump = tostring(state.values.proxyJump or ""),
+			proxyCommand = tostring(state.values.proxyCommand or ""),
+			localForwards = if store.trim(tostring(state.values.localForwards or "")) ~= "" then { "x" } else {},
+			remoteForwards = if store.trim(tostring(state.values.remoteForwards or "")) ~= "" then { "x" } else {},
+			dynamicForwards = if store.trim(tostring(state.values.dynamicForwards or "")) ~= "" then { "x" } else {},
+		}
 		local layer = nil
 		if state.confirmDiscard then
 			layer = node("col", { role = "ssh.delete-overlay" }, {
@@ -1454,7 +1888,15 @@ function M.register(host_ctx: any)
 			})
 		end
 		return stack({
-			el("div", "ssh-form-header", { el("div", "ssh-detail-title", nil, heading), el("div", "ssh-hint", nil, L("ui.draft")) }),
+			el("div", "ssh-form-header", {
+				el("div", "ssh-form-title-row", {
+					squircle(store.resolve_icon(preview_profile), tostring(state.values.color or ""), "lg"),
+					el("div", "ssh-form-title-meta", {
+						el("div", "ssh-detail-title", nil, heading),
+						el("div", "ssh-hint", nil, L("ui.draft")),
+					}),
+				}),
+			}),
 			node("row", { key = "shell", role = "ssh.form-shell" }, {
 				node("col", { key = "sections", role = "ssh.sections" }, tabs),
 				node("col", { key = "form", role = "ssh.form" }, {
@@ -1475,9 +1917,9 @@ function M.register(host_ctx: any)
 		}) }), stack({ el("div", "ssh-actions ssh-savebar", { button(L("ui.back"), "quick-back"), button(L("ui.saveConnect"), "quick-save"), button(L("ui.connectOnce"), "quick-go", "primary") }) }), nil
 	end
 
-	local function delete_view(state)
+	local function delete_view(state, narrow)
 		local book = load_book()
-		local main, dock = list_view(state, book)
+		local main, dock = list_view(state, book, narrow)
 		local profile = current(state, book)
 		local layer = node("col", { role = "ssh.delete-overlay" }, {
 			node("div", { key = "dialog", class = "ssh-delete-dialog", role = "alertdialog", ["aria-modal"] = "true", ["aria-label"] = L("ui.deleteTitle") }, {
@@ -1493,11 +1935,11 @@ function M.register(host_ctx: any)
 		return main, dock, layer
 	end
 
-	local function confirm_mux_view(state)
+	local function confirm_mux_view(state, narrow)
 		local pending = state.pendingMux
 		local main, dock
 		if pending.previous == "quick" then main, dock = quick_view(state)
-		else main, dock = list_view(state) end
+		else main, dock = list_view(state, nil, narrow) end
 		local title = L("ui.book.muxTitle")
 		local busy = pending.busy
 		local layer = node("col", { role = "ssh.delete-overlay" }, {
@@ -1518,9 +1960,9 @@ function M.register(host_ctx: any)
 		return main, dock, layer
 	end
 
-	local function confirm_connect_view(state)
+	local function confirm_connect_view(state, narrow)
 		local book = load_book()
-		local main, dock = list_view(state, book)
+		local main, dock = list_view(state, book, narrow)
 		local pending = state.pendingConnect
 		local title = if pending and pending.action == "bg-tunnel" then L("ui.confirmTunnelTitle")
 			elseif pending and pending.action == "forward" then L("ui.confirmForwardTitle")
@@ -1592,12 +2034,12 @@ function M.register(host_ctx: any)
 		focus_id(state, "")
 	end
 
-	local function tools_view(state)
+	local function tools_view(state, narrow)
 		local book = load_book()
 		local profile = current(state, book)
 		if not profile then
 			state.mode = "list"
-			return list_view(state, book)
+			return list_view(state, book, narrow)
 		end
 		local tools = state.tools or {
 			profileId = profile.id,
@@ -1789,7 +2231,7 @@ function M.register(host_ctx: any)
 	end
 
 	local function text_slot(state, id)
-		if state.mode == "list" and id == "main.toolbar.search.query" then return "query", nil end
+		if state.mode == "list" and id == SEARCH_PATH then return "query", nil end
 		if state.mode == "quick" and id == "main.quick.target" then return "quick", nil end
 		local stepid, part = id:match("^main%.shell%.form%.fields%.loginSteps%.steps%.([%w]+)%.inputs%.(%w+)%.input$")
 		local step = stepid and step_for(state, stepid)
@@ -1799,7 +2241,7 @@ function M.register(host_ctx: any)
 		end
 		local key = id:match("^main%.shell%.form%.fields%.(%w+)%.input$")
 		local field = key and field_for(key)
-		if state.mode == "edit" and field and field.kind ~= "bool" and field.kind ~= "color" and field.kind ~= "steps" then return key, field end
+		if state.mode == "edit" and field and field.kind ~= "bool" and field.kind ~= "color" and field.kind ~= "icon" and field.kind ~= "steps" then return key, field end
 		return nil, nil
 	end
 
@@ -1880,10 +2322,10 @@ function M.register(host_ctx: any)
 	local function tab_field(state, backwards, cx)
 		if state.mode == "quick" then focus_id(state, "main.quick.target"); return end
 		if state.mode ~= "edit" then
-			if state.focus == "main.toolbar.search.query" then
+			if state.focus == SEARCH_PATH then
 				focus_id(state, "")
 			else
-				focus_id(state, "main.toolbar.search.query")
+				focus_id(state, SEARCH_PATH)
 			end
 			return
 		end
@@ -1894,7 +2336,7 @@ function M.register(host_ctx: any)
 				for _, step in state.values.loginSteps or {} do
 					table.insert(ids, step_path(step.id, "expect")); table.insert(ids, step_path(step.id, "send"))
 				end
-			elseif field and field.kind ~= "bool" and field.kind ~= "color" then table.insert(ids, input_path(id)) end
+			elseif field and field.kind ~= "bool" and field.kind ~= "color" and field.kind ~= "icon" then table.insert(ids, input_path(id)) end
 		end
 		if #ids == 0 then return end
 		local at = 0
@@ -2251,7 +2693,35 @@ function M.register(host_ctx: any)
 			state.secrets[value], state.cursors[value] = "", 0
 			state.resets[value] = (state.resets[value] or 0) + 1
 		elseif act == "color" and state.mode == "edit" then state.values.color, state.dirty.color = value or "", true
+		elseif act == "icon" and state.mode == "edit" then state.values.icon, state.dirty.icon = value or "", true
 		elseif state.mode == "edit" then return
+		elseif act == "filter" and value then
+			if value == "all" or value == "recent" or value == "live" or value == "tunnels" then
+				state.filter = value
+				state.row = 1
+			end
+		elseif act == "view" and (value == "grid" or value == "list") then
+			state.view = value
+			pcall(tern.kv.set, "book_view", value)
+		elseif act == "clear-query" then
+			state.query = ""
+			state.filter = "all"
+			state.focus = ""
+			focus_id(state, "")
+		elseif act == "close-inspector" then
+			state.inspectorOpen = false
+		elseif act == "copy-target" then
+			copy_target(state, cx)
+		elseif act == "search-quick-go" then
+			if quick_connect_raw(state, cx, state.query, false) then
+				state.query = ""
+				state.focus = ""
+			end
+		elseif act == "search-quick-save" then
+			if quick_connect_raw(state, cx, state.query, true) then
+				state.query = ""
+				state.focus = ""
+			end
 		elseif act == "fold" and value then
 			state.collapsed = state.collapsed or {}
 			state.collapsed[value] = not state.collapsed[value]
@@ -2263,6 +2733,7 @@ function M.register(host_ctx: any)
 			else
 				state.sel = value
 			end
+			state.inspectorOpen = true
 			focus_id(state, "")
 		elseif act == "go" and value then
 			local row_str, id = tostring(value):match("^(%d+):(.+)$")
@@ -2275,6 +2746,15 @@ function M.register(host_ctx: any)
 			local how = "tab"
 			for _, modifier in mods or {} do if modifier == "shift" then how = "beside" end end
 			open_selected(state, cx, "shell", how)
+		elseif act == "sftp-row" and value then
+			local row_str, id = tostring(value):match("^(%d+):(.+)$")
+			if row_str and id then
+				state.row = tonumber(row_str) or state.row
+				state.sel = id
+			else
+				state.sel = value
+			end
+			open_selected(state, cx, "sftp", "beside")
 		elseif act == "connect" then open_selected(state, cx, "shell", "tab")
 		elseif act == "beside" then open_selected(state, cx, "shell", "beside")
 		elseif act == "below" then open_selected(state, cx, "shell", "below")
@@ -2290,6 +2770,7 @@ function M.register(host_ctx: any)
 		elseif act == "copy-cmd" then copy_command(state, cx)
 		elseif act == "refresh-book" then
 			invalidate_book()
+			sync_profiles_to_window(cx, state)
 		elseif act == "edit-id" and type(value) == "string" and value ~= "" then
 			state.sel = value
 			begin_edit(state, 1)
@@ -2390,14 +2871,15 @@ function M.register(host_ctx: any)
 		model = function(state, cx)
 			set_active_cx(cx)
 			if cx and cx.pane and pane_peers[cx.pane] then pane_peers[cx.pane].cx = cx end
+			local narrow = cx.cols < 78
 			local main, dock, layer
 			if state.mode == "edit" then main, dock, layer = edit_view(state)
 			elseif state.mode == "quick" then main, dock, layer = quick_view(state)
-			elseif state.mode == "delete" then main, dock, layer = delete_view(state)
-			elseif state.mode == "confirm-connect" then main, dock, layer = confirm_connect_view(state)
-			elseif state.mode == "confirm-mux" then main, dock, layer = confirm_mux_view(state)
-			elseif state.mode == "tools" then main, dock, layer = tools_view(state)
-			else main, dock, layer = list_view(state) end
+			elseif state.mode == "delete" then main, dock, layer = delete_view(state, narrow)
+			elseif state.mode == "confirm-connect" then main, dock, layer = confirm_connect_view(state, narrow)
+			elseif state.mode == "confirm-mux" then main, dock, layer = confirm_mux_view(state, narrow)
+			elseif state.mode == "tools" then main, dock, layer = tools_view(state, narrow)
+			else main, dock, layer = list_view(state, nil, narrow) end
 			invalidate_book()
 			if hostkey_state.modal then
 				set_hostkey_status(cx)
@@ -2509,12 +2991,34 @@ function M.register(host_ctx: any)
 			end
 			if state.focus ~= "" then
 				if key.name == "escape" then state.query, state.focus = "", ""; focus_id(state, ""); return true end
-				if state.focus == "main.toolbar.search.query" and (key.name == "up" or key.name == "down" or key.name == "enter") then
+				if state.focus == SEARCH_PATH and key.name == "enter" then
+					local flat = sync(state, load_book())
+					if #flat == 0 and store.trim(state.query) ~= "" and select(1, ssh.parse_target(store.trim(state.query))) ~= nil then
+						if quick_connect_raw(state, cx, state.query, key.ctrl or key.meta) then
+							state.query = ""
+							state.focus = ""
+							focus_id(state, "")
+						end
+						return true
+					end
+					state.focus = ""
+					focus_id(state, "")
+				elseif state.focus == SEARCH_PATH and (key.name == "up" or key.name == "down") then
 					state.focus = ""
 					focus_id(state, "")
 				else
 					return text_key(state, key)
 				end
+			end
+			if key.name == "escape" then
+				if state.filter ~= "all" or state.query ~= "" then
+					state.filter, state.query = "all", ""
+					return true
+				elseif cx and cx.cols < 78 and state.inspectorOpen == true then
+					state.inspectorOpen = false
+					return true
+				end
+				return false
 			end
 			if key.name == "down" or key.name == "j" or key.name == "up" or key.name == "k" then
 				local flat = sync(state, load_book())
@@ -2524,7 +3028,7 @@ function M.register(host_ctx: any)
 			elseif key.name == "enter" then open_selected(state, cx, "shell", if key.shift then "beside" else "tab"); return true end
 			local keys = { b = "beside", w = "below", s = "sftp", f = "forwards", p = "tools", t = "bg-tunnel", e = "edit", n = "new", d = "duplicate", x = "delete", delete = "delete", i = "import", o = "export", y = "copy-cmd", q = "quick", ["["] = "move-up", ["]"] = "move-down" }
 			if keys[key.name] then action(state, keys[key.name], nil, cx); return true
-			elseif key.name == "/" then focus_id(state, "main.toolbar.search.query"); return true end
+			elseif key.name == "/" then focus_id(state, SEARCH_PATH); return true end
 			return false
 		end,
 		event = function(state: any, ev, cx)
@@ -2587,6 +3091,7 @@ function M.register(host_ctx: any)
 			end
 			for key, clear in state.clear do if key:match("^step%.") and clear then stepClear[key] = true end end
 			return { sel = state.sel, row = state.row, query = state.query, mode = state.mode,
+				filter = state.filter, view = state.view, inspectorOpen = state.inspectorOpen,
 				section = state.section, values = values, dirty = dirty, quick = state.quick, isNew = state.isNew,
 				stepSeq = state.stepSeq, stepClear = stepClear, pwClear = state.clear.password == true, collapsed = state.collapsed }
 		end,

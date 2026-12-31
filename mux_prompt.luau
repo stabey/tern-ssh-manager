@@ -99,7 +99,9 @@ function M.remote_launch(cx, host, data, done)
 end
 
 i18n.command("mux.title", {
-	id = "windows-mux", icon = "terminal",
+	id = "windows-mux",
+	icon = "ssh-manager",
+	descriptionKey = "cmd.desc.windowsMux",
 	run = function(cx)
 		local current = cx.hosts:current()
 		local host = if current and current.kind ~= "local" then current.id else "local"

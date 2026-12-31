@@ -1,0 +1,40 @@
+# V2 SFTP Files live @container 3-tier adaptive layout verification:
+# 1. Narrow split pane (default beside split): collapsed drawers, 2-mini-row top chrome,
+#    slide-over Places overlay drawer, slide-over Inspector overlay drawer (with empty x close).
+# 2. Live adaptation of the same pane to Wide 3-column workspace (move-pane new-tab + 1440x860):
+#    Places sidebar + borderless file list (Name, Modified, Perm, Size) + Right File Inspector.
+size 1280 800
+ready
+tabs vertical
+wait 250
+
+# 1. Narrow split pane (side-by-side with terminal).
+palette "New SFTP files"
+key Enter
+expect-node ".files.places-auto.insp-auto"
+wait 300
+shot v2-sftp-narrow
+
+# Open slide-over Places overlay drawer in narrow mode, then dismiss with Escape.
+click ".files .places-narrow-btn"
+expect-node ".files.places-open"
+wait 250
+shot v2-sftp-narrow-places
+key Escape
+wait 200
+
+# Open slide-over Inspector overlay drawer in narrow mode, then dismiss via empty header x.
+click ".files .dock button:last-child"
+expect-node ".files.insp-open"
+wait 250
+shot v2-sftp-narrow-inspector
+click ".files .insp-empty-wrap button"
+wait 200
+
+# 2. Move the same SFTP pane to its own full-width tab (live @container -> Wide 3-column).
+move-pane new-tab
+tabs horizontal
+size 1440 860
+wait 300
+expect-node ".files"
+shot v2-sftp-wide

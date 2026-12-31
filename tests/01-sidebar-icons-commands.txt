@@ -1,0 +1,30 @@
+# Desktop sidebar.panel, custom SVG icons in palette, command descriptions in
+# Settings › Keyboard, and SSH Workspaces picker ("Save current tab layout").
+size 1280 800
+ready
+tabs vertical
+wait 300
+
+# Verify sidebar.panel mounts inside the desktop vertical sidebar.
+expect-node "aside#sidebar .plugin-mount[data-plugin='ssh-manager'] .ssh-sb"
+shot desktop-sidebar
+
+# Verify SSH Manager commands and custom SVG [icons] render in the command palette.
+palette "SSH:"
+expect-node "#pal .tn-pl-item .ck-ic svg.ico"
+shot palette-icons
+key Escape
+wait 150
+
+# Verify command descriptions are registered and searchable in Settings › Keyboard.
+prefs search "floating HUD"
+wait 350
+shot prefs-keyboard-descriptions
+prefs close
+wait 150
+
+# Verify SSH Workspaces picker opens cleanly (including "Save current tab layout").
+plugins run plugin.ssh-manager.workspaces
+wait 300
+shot workspaces-picker
+picker esc

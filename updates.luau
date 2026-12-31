@@ -94,7 +94,10 @@ local function refresh(cx)
 		and not (s.later == release.version and os.time() < s.untilTime) then
 		nextBadge = release.version
 	end
-	if opened then tern.ui.update(ID, model(s)) end
+	if opened then
+		local ok = pcall(tern.ui.update, ID, model(s))
+		if not ok then opened = false end
+	end
 	if nextBadge ~= badge then
 		badge = nextBadge
 		if cx then refreshSidebar(cx) end
@@ -133,15 +136,18 @@ local function check(cx, manual)
 	if not started then finish({ status = 0 }, cx) end
 end
 
-local function close()
+local function close(cx)
 	opened = false
-	tern.ui.unmount(ID)
+	pcall(tern.ui.unmount, ID)
+	if installing and cx then
+		cx:toast("info", i18n.t("ui.updates.title"), i18n.t("updates.installing"))
+	end
 end
 
 local function event(ev, cx)
 	if ev.ev ~= "click" then return end
 	local action = ev.key
-	if action == "close" then return close() end
+	if action == "close" then return close(cx) end
 	if not supported or installing then return end
 	local s = state()
 	if action == "toggle" then
@@ -185,11 +191,23 @@ end
 
 function M.open(cx)
 	if opened then return refresh(cx) end
-	tern.ui.mount(ID, {
+	local ok, err = pcall(tern.ui.mount, ID, {
 		ui = "updates", slot = "overlay.modal", model = model(state()), event = event,
-		closed = function() opened = false end,
+		closed = function(reason, message, fresh)
+			opened = false
+			if reason == "failed" and fresh then
+				fresh:toast("error", i18n.t("ui.updates.title"), message or i18n.t("updates.failed"))
+			elseif reason == "dismissed" and installing and fresh then
+				fresh:toast("info", i18n.t("ui.updates.title"), i18n.t("updates.installing"))
+			end
+		end,
 	})
-	opened = true
+	if ok then
+		opened = true
+	else
+		opened = false
+		if cx then cx:toast("error", i18n.t("ui.updates.title"), tostring(err or i18n.t("updates.failed"))) end
+	end
 end
 
 local function tick(cx)
@@ -206,7 +224,12 @@ end
 
 function M.register(updateSidebar)
 	refreshSidebar = updateSidebar
-	i18n.command("updates.command", { id = "updates", icon = "terminal", run = M.open })
+	i18n.command("updates.command", {
+		id = "updates",
+		icon = "ssh-manager",
+		descriptionKey = "updates.commandDesc",
+		run = M.open,
+	})
 	tern.on("locale", function(_, cx) if opened then refresh(cx) end end)
 	if supported then
 		tern.timer(0, refresh)

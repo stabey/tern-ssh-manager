@@ -15,7 +15,19 @@ local COLORS = {
 	"pink",
 }
 
+local ICONS = {
+	"server",
+	"terminal",
+	"database",
+	"shield",
+	"globe",
+	"code",
+	"lock",
+	"link",
+}
+
 M.colors = COLORS
+M.icons = ICONS
 
 -- Labels and hints are resolved by field ID in the current locale at render time.
 M.fields = {
@@ -40,6 +52,7 @@ M.fields = {
 	{ id = "useDefaults", kind = "bool" },
 	{ id = "acceptNew", kind = "bool" },
 	{ id = "color", kind = "color" },
+	{ id = "icon", kind = "icon" },
 	{ id = "extra", kind = "lines" },
 	{ id = "loginSteps", kind = "steps" },
 	{ id = "loginTimeout", kind = "port" },
@@ -100,6 +113,7 @@ function M.blank()
 		useDefaults = false,
 		acceptNew = false,
 		color = "",
+		icon = "",
 		loginSteps = tern.json.array(),
 		loginTimeout = 30,
 		defaultPath = "",
@@ -161,7 +175,7 @@ function M.normalize(p)
 			p[key] = value
 		end
 	end
-	for _, key in { "name", "group", "host", "user", "identity", "proxyJump", "proxyCommand", "remoteCommand", "color", "defaultPath" } do
+	for _, key in { "name", "group", "host", "user", "identity", "proxyJump", "proxyCommand", "remoteCommand", "color", "icon", "defaultPath" } do
 		if type(p[key]) ~= "string" then
 			p[key] = ""
 		end
@@ -189,6 +203,9 @@ function M.normalize(p)
 	end
 	if not color_ok then
 		p.color = ""
+	end
+	if p.icon ~= "" and not table.find(ICONS, p.icon) then
+		p.icon = ""
 	end
 	p.localForwards = lines_array(p.localForwards)
 	p.remoteForwards = lines_array(p.remoteForwards)
@@ -628,6 +645,9 @@ function M.field_text(profile, field)
 	if field.kind == "color" then
 		return if value == "" then "none" else value
 	end
+	if field.kind == "icon" then
+		return tostring(value or "")
+	end
 	return tostring(value or "")
 end
 
@@ -640,6 +660,14 @@ function M.apply(profile, field, draft)
 		return nil
 	end
 	if field.kind == "bool" or field.kind == "color" or field.kind == "secret" then
+		return nil
+	end
+	if field.kind == "icon" then
+		local text = M.trim(tostring(draft or ""))
+		if text ~= "" and not table.find(ICONS, text) then
+			return T("ui.form.invalidField")
+		end
+		profile[field.id] = text
 		return nil
 	end
 	draft = tostring(draft or "")
@@ -705,7 +733,42 @@ function M.toggle(profile, field)
 			end
 		end
 		profile.color = COLORS[(index % #COLORS) + 1]
+		return
 	end
+	if field.kind == "icon" then
+		if profile.icon == "" or not profile.icon then
+			profile.icon = ICONS[1]
+			return
+		end
+		local idx = table.find(ICONS, profile.icon)
+		if not idx or idx >= #ICONS then
+			profile.icon = ""
+		else
+			profile.icon = ICONS[idx + 1]
+		end
+	end
+end
+
+function M.resolve_icon(profile)
+	if type(profile) ~= "table" then
+		return "server"
+	end
+	if type(profile.icon) == "string" and profile.icon ~= "" and table.find(ICONS, profile.icon) then
+		return profile.icon
+	end
+	if (type(profile.proxyJump) == "string" and M.trim(profile.proxyJump) ~= "")
+		or (type(profile.proxyCommand) == "string" and M.trim(profile.proxyCommand) ~= "") then
+		return "shield"
+	end
+	local has_forwards = (type(profile.localForwards) == "table" and #profile.localForwards > 0)
+		or (type(profile.remoteForwards) == "table" and #profile.remoteForwards > 0)
+		or (type(profile.dynamicForwards) == "table" and #profile.dynamicForwards > 0)
+		or (type(profile.forwards) == "table" and #profile.forwards > 0)
+		or (type(profile.forwardCount) == "number" and profile.forwardCount > 0)
+	if has_forwards then
+		return "link"
+	end
+	return "server"
 end
 
 function M.target(profile)
