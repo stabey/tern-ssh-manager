@@ -330,7 +330,8 @@ function M.start(profile: any, book: any, askpass: string?, on_change: (() -> ()
 		existing.replaced = true
 		M.stop(profile.id)
 	end
-	local config, _argv, err = ssh.prepare(profile, book, "forward")
+	local files = {}
+	local config, _argv, err = ssh.prepare(profile, book, "forward", files)
 	if err or not config then
 		return false, err or T("ui.extra.prepareTunnel")
 	end
@@ -363,26 +364,41 @@ function M.start(profile: any, book: any, askpass: string?, on_change: (() -> ()
 		on_change = on_change,
 	}
 	tunnels[profile.id] = entry
-	if tern.runtime.os == "windows" and has_askpass and ssh.helper_exe_path() == nil then
-		local final_ok, final_err: string? = true, nil
-		diag.log("tunnel", "starting", profile.id, entry.target, "compiling_helper=true")
-		ssh.ensure_helper(function(help_err)
-			if tunnels[profile.id] ~= entry or entry.stopping then
-				return
-			end
-			if help_err then
-				diag.log("tunnel", "helper compile failed", profile.id, tostring(help_err))
-			end
-			local ready_env, ready_askpass = build_env(askpass)
-			entry.env = ready_env
-			entry.argv = build_argv(config, alias, ready_askpass)
-			diag.log("tunnel", "starting", profile.id, entry.target, "askpass=" .. tostring(ready_askpass))
-			final_ok, final_err = spawn_entry(entry)
-		end)
-		return final_ok, final_err
-	end
-	diag.log("tunnel", "starting", profile.id, entry.target, "askpass=" .. tostring(askpass_ready))
-	return spawn_entry(entry)
+	local final_ok, final_err: string? = true, nil
+	ssh.write_changed_files(files, function(w_ok, w_err)
+		if tunnels[profile.id] ~= entry or entry.stopping then
+			return
+		end
+		if not w_ok then
+			diag.log("tunnel", "prepare write failed", profile.id, tostring(w_err or ""))
+			entry.status = "error"
+			entry.error = T("ui.extra.prepareTunnel")
+			final_ok, final_err = false, entry.error
+			revision += 1
+			if entry.on_change then pcall(entry.on_change, entry) end
+			return
+		end
+		if tern.runtime.os == "windows" and has_askpass and ssh.helper_exe_path() == nil then
+			diag.log("tunnel", "starting", profile.id, entry.target, "compiling_helper=true")
+			ssh.ensure_helper(function(help_err)
+				if tunnels[profile.id] ~= entry or entry.stopping then
+					return
+				end
+				if help_err then
+					diag.log("tunnel", "helper compile failed", profile.id, tostring(help_err))
+				end
+				local ready_env, ready_askpass = build_env(askpass)
+				entry.env = ready_env
+				entry.argv = build_argv(config, alias, ready_askpass)
+				diag.log("tunnel", "starting", profile.id, entry.target, "askpass=" .. tostring(ready_askpass))
+				final_ok, final_err = spawn_entry(entry)
+			end)
+			return
+		end
+		diag.log("tunnel", "starting", profile.id, entry.target, "askpass=" .. tostring(askpass_ready))
+		final_ok, final_err = spawn_entry(entry)
+	end)
+	return final_ok, final_err
 end
 
 function M.get(id: string): TunnelEntry?

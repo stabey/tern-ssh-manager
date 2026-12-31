@@ -11,6 +11,7 @@ local function F(key, vars) return i18n.t(key, vars) end
 local login = require("./login")
 local auth = require("./auth")
 local diag = require("./diag")
+local fs_compat = require("./fs_compat")
 
 -- Tern resumes paused hooks itself. Report transitions without replaying an
 -- action: the interrupted operation may already have opened a pane or sent input.
@@ -831,6 +832,11 @@ local function collect_matching_shell_panes(cx, profile_id, source_host_id, is_l
 	return same_tab, other_tabs, best_same, best_any
 end
 
+local function is_mobile_runtime(): boolean
+	local os_name = tern.runtime and tern.runtime.os
+	return os_name == "ios" or os_name == "android"
+end
+
 local function sftp_launch(cx, profile, how, host_id, is_local, focused_ssh_pane, anchor)
 	local focused = cx.session:focused()
 	local requested = if anchor then anchor.pane else focused_ssh_pane or focused
@@ -838,12 +844,15 @@ local function sftp_launch(cx, profile, how, host_id, is_local, focused_ssh_pane
 	local entry = p and not p.parked and matching_shell(cx, p, profile.id, host_id, is_local)
 	local opts = nil
 	if how == "beside" then
-		-- Only an explicit anchor or the focused SSH terminal can be covered.
-		-- Resolve its cwd first: opening over it parks it until the block closes.
-		if entry and host_id and p.tab and not p.floating and (anchor or requested == focused) then
+		local can_target = entry ~= nil and host_id ~= nil and p.tab ~= nil and not p.floating and (anchor ~= nil or requested == focused) and cx.session:tab_of(requested) ~= nil
+		if is_mobile_runtime() and can_target then
+			-- On mobile screens, open over the SSH terminal and restore it on close.
 			how, opts = "over", { target = requested }
+		elseif can_target then
+			-- On desktop, split side-by-side beside the SSH terminal (~60% SSH left, ~40% SFTP right).
+			opts = { target = requested, ratio = 0.40 }
 		else
-			opts = { ratio = 0.38 }
+			opts = { ratio = 0.40 }
 		end
 	end
 	if not entry then
@@ -859,38 +868,12 @@ local function sftp_launch(cx, profile, how, host_id, is_local, focused_ssh_pane
 	return how, opts, extract_pane_remote_dir(p, entry) or profile.defaultPath or "", p.pane
 end
 
-local function pair_share(node, shell, files, width)
-	if node.pane then return nil end
-	if node.split == "right" and node[1].pane == shell and node[2].pane == files then
-		return node.ratio, width
-	end
-	local horizontal = node.split == "right"
-	local ratio, parent = pair_share(node[1], shell, files, if horizontal then width * node.ratio else width)
-	if ratio then return ratio, parent end
-	return pair_share(node[2], shell, files, if horizontal then width * (1 - node.ratio) else width)
-end
-
--- PaneUI blocks can stay at a nominal 80x24. Only terminal resize uses
--- real cells. Before the next frame the terminal still has its original
--- width. Tern converts cells using the leaf's fraction of the entire tab,
--- but applies the change to the local split ratio, including in nested grids.
 local function place_files(cx, args, placement, opts)
 	local files = cx:new_block("ssh-manager.files", args, placement, opts)
 	if not files or placement ~= "over" then return files, nil end
-	local shell = opts.target
-	local source = cx.session:pane(shell)
-	if not source or not source.parked then return files, nil end
-	if not cx.layout:move(shell, files, "left", { focus = false }) then return files, shell end
-	local tab = cx.session:tab_of(files)
-	local before, width = pair_share(cx.session:layout(tab).root, shell, files, 1)
-	if before and cx.layout:resize(shell, "right", 1) then
-		local after = pair_share(cx.session:layout(tab).root, shell, files, 1)
-		if after and after > before and math.round(width * before / (after - before)) >= 132 then
-			return files, nil
-		end
-	end
-	-- Re-park before drawing; native over restores this exact leaf on close.
-	if cx.layout:park(shell) then return files, shell end
+	local shell = opts and opts.target
+	local source = shell and cx.session:pane(shell)
+	if source and source.parked then return files, shell end
 	return files, nil
 end
 
@@ -2399,22 +2382,36 @@ local function ask_hostkey(cx, text, ans, nonce, on_answer)
 			hostkey_dismissed[nonce] = nil
 			local answer = if type(item) == "table" and item.answer == expected_accept then expected_accept else "no"
 			diag.log("hostkey", "answered", nonce, answer)
-			-- The write is the slow call; release the watch in its own callback.
-			tern.timer(0, release_hostkey_watch)
+			-- Release the watch only after the answer file has settled on disk.
 			if on_answer then
+				tern.timer(0, release_hostkey_watch)
 				on_answer(answer)
 			elseif ans then
-				pcall(tern.fs.write, ans, nonce .. " " .. answer)
+				fs_compat.write(ans, nonce .. " " .. answer, function(ok_w, w_err)
+					if not ok_w then
+						diag.log("hostkey", "write answer failed", nonce, tostring(w_err or ""))
+					end
+					tern.timer(0, release_hostkey_watch)
+				end)
+			else
+				tern.timer(0, release_hostkey_watch)
 			end
 		end)
 	end)
 	if not picked then
 		diag.log("hostkey", "picker failed; answering no", nonce)
-		tern.timer(0, release_hostkey_watch)
 		if on_answer then
+			tern.timer(0, release_hostkey_watch)
 			on_answer("no")
 		elseif ans then
-			pcall(tern.fs.write, ans, nonce .. " no")
+			fs_compat.write(ans, nonce .. " no", function(ok_w, w_err)
+				if not ok_w then
+					diag.log("hostkey", "write fallback answer failed", nonce, tostring(w_err or ""))
+				end
+				tern.timer(0, release_hostkey_watch)
+			end)
+		else
+			tern.timer(0, release_hostkey_watch)
 		end
 	end
 end
@@ -2593,6 +2590,7 @@ i18n.command("ui.window.verifyKey", {
 })
 
 tern.on("window_start", function(cx)
+	auth.warm()
 	claim_shortcut(cx)
 	if server_refresh_timer then server_refresh_timer:cancel() end
 	server_refresh_timer = tern.timer(0, refresh_server_commands)
@@ -4292,6 +4290,7 @@ monitor_panel.register({
 	end,
 })
 updates.register(sidebar.update)
+auth.warm()
 
 tern.on("locale", function(_, cx)
 	local group = L("cmd.servers")

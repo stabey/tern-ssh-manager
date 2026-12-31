@@ -1,6 +1,7 @@
 -- Persistent Python SFTP backend discovery and process supervision (--stdio with --session/run fallback).
 local T = require("./i18n").t
 local diag = require("./diag")
+local fs_compat = require("./fs_compat")
 local ssh = require("./ssh")
 local store = require("./store")
 
@@ -565,7 +566,7 @@ local function mailbox_run(state: any, argv: { string }, opts: RequestOpts, done
 	end
 	session.done = done
 	session.sequence += 1
-	local sequence, sent, started, polls = session.sequence, first_launch, tern.now(), 0
+	local sequence, sent, sending, send_err, started, polls = session.sequence, first_launch, false, nil, tern.now(), 0
 	local result_path = session.folder .. "/result-" .. tostring(sequence) .. ".json"
 	local function poll()
 		if session.exited then
@@ -582,7 +583,13 @@ local function mailbox_run(state: any, argv: { string }, opts: RequestOpts, done
 			return
 		end
 		local ok, response = pcall(function(): any
+			if send_err then
+				error(send_err)
+			end
 			if not sent then
+				if sending then
+					return nil
+				end
 				if not tern.fs.exists(session.folder .. "/ready.json") then
 					return nil
 				end
@@ -602,9 +609,25 @@ local function mailbox_run(state: any, argv: { string }, opts: RequestOpts, done
 				if #request > 65536 then
 					error("Remote path exceeds session request limit")
 				end
-				tern.fs.write(session.folder .. "/request.json", request)
-				tern.fs.write(session.folder .. "/request.ready", "")
-				sent = true
+				sending = true
+				fs_compat.write(session.folder .. "/request.json", request, function(ok_req, err_req)
+					if not ok_req then
+						sending = false
+						send_err = err_req or "write request.json failed"
+						return
+					end
+					fs_compat.write(session.folder .. "/request.ready", "", function(ok_ready, err_ready)
+						sending = false
+						if not ok_ready then
+							send_err = err_ready or "write request.ready failed"
+							return
+						end
+						sent = true
+					end)
+				end)
+				if not sent then
+					return nil
+				end
 			end
 			if not tern.fs.exists(result_path) then
 				return nil

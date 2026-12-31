@@ -2,10 +2,12 @@
 -- the host half flushes to diag-host.log in its own callback. Tern 0.9.9
 -- excludes native calls from the Lua budget but caps total wall time and
 -- temporarily pauses overrunning hooks. Never log secrets.
+local fs_compat = require("./fs_compat")
 local M = {}
 local MAX = 300
 local lines = {}
 local host_dirty = false
+local host_flushing = false
 local host_path = tern.plugin.data .. "/diag-host.log"
 local prev_host_path = tern.plugin.data .. "/diag-host.prev.log"
 
@@ -68,11 +70,15 @@ function M.flush_host()
 	end)
 	local function tick()
 		tern.timer(1000, tick)
-		if not host_dirty then return end
-		local ok = pcall(tern.fs.write, host_path, table.concat(lines, "\n") .. "\n")
-		if ok then
-			host_dirty = false
-		end
+		if not host_dirty or host_flushing then return end
+		host_dirty = false
+		host_flushing = true
+		fs_compat.write(host_path, table.concat(lines, "\n") .. "\n", function(ok)
+			host_flushing = false
+			if not ok then
+				host_dirty = true
+			end
+		end)
 	end
 	tern.timer(1000, tick)
 end

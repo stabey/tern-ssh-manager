@@ -681,23 +681,23 @@ function M.inspect_and_probe(pane: any, profile: any, book: any, on_done: (res: 
 		on_done({ ok = false, error = msg, summary = msg })
 		return
 	end
-	local config, _argv, err = ssh.prepare(profile, book, "shell")
-	if err or not config then
-		local msg = err or T("ui.diag.prepareConfig")
-		on_done({ ok = false, error = msg, summary = msg })
-		return
-	end
-	local id_set = type(profile.identity) == "string" and profile.identity ~= ""
-	local id_path = if id_set then expand_tilde(profile.identity) else nil
-	local id_exists: boolean? = nil
-	if id_path then
-		local ok_ex, exists = pcall(tern.fs.exists, id_path)
-		id_exists = ok_ex and exists == true
-	end
+	ssh.prepare_async(profile, book, "shell", function(config, _argv, err)
+		if err or not config then
+			local msg = err or T("ui.diag.prepareConfig")
+			on_done({ ok = false, error = msg, summary = msg })
+			return
+		end
+		local id_set = type(profile.identity) == "string" and profile.identity ~= ""
+		local id_path = if id_set then expand_tilde(profile.identity) else nil
+		local id_exists: boolean? = nil
+		if id_path then
+			local ok_ex, exists = pcall(tern.fs.exists, id_path)
+			id_exists = ok_ex and exists == true
+		end
 
-	local alias = ssh.alias(profile)
-	diag.log("tools", "inspect_and_probe", profile.id, alias)
-	run_supervised(pane, { "ssh", "-F", config, "-G", alias }, {
+		local alias = ssh.alias(profile)
+		diag.log("tools", "inspect_and_probe", profile.id, alias)
+		run_supervised(pane, { "ssh", "-F", config, "-G", alias }, {
 		timeout_ms = 10000,
 		env = ssh_base_env(),
 	}, function(g_status, g_stdout, g_stderr, g_timed_out)
@@ -764,6 +764,7 @@ function M.inspect_and_probe(pane: any, profile: any, book: any, on_done: (res: 
 				probe_detail = store.trim(M.redact_line(combined)),
 			})
 		end)
+		end)
 	end)
 end
 
@@ -779,13 +780,13 @@ function M.troubleshoot(
 		on_done({ ok = false, lines = {}, text = "", diagnoses = {}, actions = {}, error = T("ui.diag.noProfile") })
 		return
 	end
-	local config, _argv, err = ssh.prepare(profile, book, "shell")
-	if err or not config then
-		local msg = err or T("ui.diag.prepareConfig")
-		on_done({ ok = false, lines = {}, text = "", diagnoses = {}, actions = {}, error = msg })
-		return
-	end
-	local tail_lines: { string } = {}
+	ssh.prepare_async(profile, book, "shell", function(config, _argv, err)
+		if err or not config then
+			local msg = err or T("ui.diag.prepareConfig")
+			on_done({ ok = false, lines = {}, text = "", diagnoses = {}, actions = {}, error = msg })
+			return
+		end
+		local tail_lines: { string } = {}
 	local analyzer = create_stream_analyzer(profile)
 	local function push_line(raw_line: string)
 		analyzer.feed(raw_line)
@@ -840,6 +841,7 @@ function M.troubleshoot(
 			})
 		end,
 	})
+	end)
 end
 
 --- Runs `chmod 600 <path>` on Unix or `icacls` on Windows to repair overly permissive private key permissions.
@@ -940,8 +942,6 @@ local function control_cmd(profile: any, book: any, op: "check" | "exit", on_don
 		return
 	end
 	local is_win = tern.runtime.os == "windows"
-	local argv: { string }
-	local env: { [string]: string }? = nil
 	if is_win then
 		if not ssh.win_mux_eligible(profile, book, "shell") then
 			on_done({
@@ -952,43 +952,41 @@ local function control_cmd(profile: any, book: any, op: "check" | "exit", on_don
 			})
 			return
 		end
-		local config, _argv, err = ssh.prepare(profile, book, "shell")
-		if err or not config then
-			on_done({ ok = false, supported = true, active = false, error = err, summary = err or T("ui.diag.prepareConfig") })
-			return
-		end
-		local mux_exe, mux_spec_win = ssh.win_mux_launch(profile, book, "shell")
-		if not mux_exe or not mux_spec_win then
-			on_done({
-				ok = false,
-				supported = false,
-				active = false,
-				summary = T("ui.diag.cmFiles"),
-			})
-			return
-		end
-		diag.log("tools", "control", op, profile.id, "win-mux")
-		argv = { mux_exe, op, "--spec", mux_spec_win }
-	else
-		if not ssh.control_path() then
-			on_done({
-				ok = false,
-				supported = false,
-				active = false,
-				summary = T("ui.diag.cmPath"),
-			})
-			return
-		end
-		local config, _argv, err = ssh.prepare(profile, book, "shell")
-		if err or not config then
-			on_done({ ok = false, supported = true, active = false, error = err, summary = err or T("ui.diag.prepareConfig") })
-			return
-		end
-		diag.log("tools", "control", op, profile.id)
-		argv = { "ssh", "-F", config, "-O", op, ssh.alias(profile) }
-		env = ssh_base_env()
+	elseif not ssh.control_path() then
+		on_done({
+			ok = false,
+			supported = false,
+			active = false,
+			summary = T("ui.diag.cmPath"),
+		})
+		return
 	end
-	run_supervised(nil, argv, {
+	ssh.prepare_async(profile, book, "shell", function(config, _argv, err)
+		if err or not config then
+			on_done({ ok = false, supported = true, active = false, error = err, summary = err or T("ui.diag.prepareConfig") })
+			return
+		end
+		local argv: { string }
+		local env: { [string]: string }? = nil
+		if is_win then
+			local mux_exe, mux_spec_win = ssh.win_mux_launch(profile, book, "shell")
+			if not mux_exe or not mux_spec_win then
+				on_done({
+					ok = false,
+					supported = false,
+					active = false,
+					summary = T("ui.diag.cmFiles"),
+				})
+				return
+			end
+			diag.log("tools", "control", op, profile.id, "win-mux")
+			argv = { mux_exe, op, "--spec", mux_spec_win }
+		else
+			diag.log("tools", "control", op, profile.id)
+			argv = { "ssh", "-F", config, "-O", op, ssh.alias(profile) }
+			env = ssh_base_env()
+		end
+		run_supervised(nil, argv, {
 		timeout_ms = 5000,
 		env = env,
 	}, function(status, stdout, stderr, timed_out)
@@ -1042,6 +1040,7 @@ local function control_cmd(profile: any, book: any, op: "check" | "exit", on_don
 				detail = combined,
 			})
 		end
+		end)
 	end)
 end
 
@@ -1260,13 +1259,13 @@ function M.deploy_public_key(pane: any, profile: any, book: any, pub_path: strin
 		on_done({ ok = false, error = T("ui.diag.publicFormat") })
 		return
 	end
-	local config, _argv, err = ssh.prepare(profile, book, "shell")
-	if err or not config then
-		on_done({ ok = false, error = err or T("ui.diag.prepareConfig") })
-		return
-	end
+	ssh.prepare_async(profile, book, "shell", function(config, _argv, err)
+		if err or not config then
+			on_done({ ok = false, error = err or T("ui.diag.prepareConfig") })
+			return
+		end
 
-	local alias = ssh.alias(profile)
+		local alias = ssh.alias(profile)
 	local has_remote_cmd = type(profile.remoteCommand) == "string" and profile.remoteCommand ~= ""
 	local copy_cmd = build_copy_cmd(expanded, pub_line, config, alias, has_remote_cmd)
 
@@ -1352,6 +1351,7 @@ function M.deploy_public_key(pane: any, profile: any, book: any, pub_path: strin
 		return
 	end
 	start_deploy()
+	end)
 end
 
 return M

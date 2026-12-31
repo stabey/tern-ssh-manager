@@ -3,6 +3,7 @@
 
 local store = require("./store")
 local mux_manager = require("./mux_manager")
+local fs_compat = require("./fs_compat")
 
 local diag = require("./diag")
 local T = require("./i18n").t
@@ -251,10 +252,11 @@ function M.stage_secret(id, secret)
 			pcall(tern.process.run, { "sh", "-c", 'chmod 700 "$1" "$2" 2>/dev/null || chmod 700 "$2" 2>/dev/null || true', "sh", tern.plugin.data, dir }, function() end)
 		end
 	end
-	tern.fs.write(path, secret)
-	if tern.runtime.os ~= "windows" then
-		pcall(tern.process.run, { "sh", "-c", 'chmod 700 "$1" "$2" 2>/dev/null || true; [ -e "$3" ] && chmod 600 "$3" 2>/dev/null || true', "sh", tern.plugin.data, dir, path }, function() end)
-	end
+	fs_compat.write(path, secret, function(ok)
+		if ok and tern.runtime.os ~= "windows" then
+			pcall(tern.process.run, { "sh", "-c", 'chmod 700 "$1" "$2" 2>/dev/null || true; [ -e "$3" ] && chmod 600 "$3" 2>/dev/null || true', "sh", tern.plugin.data, dir, path }, function() end)
+		end
+	end)
 	return nil
 end
 
@@ -320,12 +322,16 @@ local function write_direct(files, done)
 			index += 1
 			local dir = file.path:match("^(.*)[/\\]")
 			local function write_alone()
-				tern.timer(0, step)
 				diag.leave(stage)
 				diag.log("files", "write", file.path)
 				stage = diag.enter("fs.write " .. file.path)
-				local ok = pcall(tern.fs.write, file.path, file.text)
-				if not ok then write_err = T("ui.ssh.prepareFiles") end
+				fs_compat.write(file.path, file.text, function(ok, err)
+					if not ok then
+						diag.log("files", "write failed", file.path, tostring(err or ""))
+						write_err = T("ui.ssh.prepareFiles")
+					end
+					step()
+				end)
 			end
 			if dir and not tern.fs.exists(dir) then
 				tern.timer(0, function(creating)
@@ -1346,12 +1352,16 @@ local function helper_names()
 	return "helper-" .. hash .. ".exe", "helper-" .. hash .. ".cs"
 end
 
-local function write_helper_path(dir, win_exe)
+local function write_helper_path(dir, win_exe, on_done: (() -> ())?)
 	local path_file = dir .. "/helper.path"
 	local same, current = pcall(tern.fs.read, path_file, #win_exe + 4)
 	if not same or current ~= win_exe then
-		pcall(tern.fs.write, path_file, win_exe)
+		fs_compat.write(path_file, win_exe, function()
+			if on_done then on_done() end
+		end)
+		return
 	end
+	if on_done then on_done() end
 end
 
 local function clean_stale_helpers(dir, exe_name, cs_name)
@@ -1370,8 +1380,9 @@ local function ensure_helper(done: (err: string?, cx: any?) -> (), cx: any?)
 	local exe = dir .. "/" .. exe_name
 	local win_exe = exe:gsub("/", "\\")
 	if tern.fs.exists(exe) then
-		write_helper_path(dir, win_exe)
-		done(nil, cx)
+		write_helper_path(dir, win_exe, function()
+			done(nil, cx)
+		end)
 		return
 	end
 	local csc = csc_path()
@@ -1383,29 +1394,40 @@ local function ensure_helper(done: (err: string?, cx: any?) -> (), cx: any?)
 		pcall(tern.fs.mkdir, dir)
 	end
 	local cs_path = dir .. "/" .. cs_name
-	if not tern.fs.exists(cs_path) then
-		pcall(tern.fs.write, cs_path, HELPER_CS)
-	end
 	local cs = cs_path:gsub("/", "\\")
-	local ok_run, run_err = pcall(function()
-		tern.process.run({ csc, "/nologo", "/optimize", "/target:exe", "/out:" .. win_exe, cs }):next(function(result, err, cx2)
-			if dead_cx(cx2) then return end
-			if err or not result or result.status ~= 0 or not tern.fs.exists(exe) then
-				local detail = err
-				if not detail and result then
-					detail = if result.stderr and result.stderr ~= "" then result.stderr else result.stdout
+	local function compile_helper()
+		local ok_run, run_err = pcall(function()
+			tern.process.run({ csc, "/nologo", "/optimize", "/target:exe", "/out:" .. win_exe, cs }):next(function(result, err, cx2)
+				if dead_cx(cx2) then return end
+				if err or not result or result.status ~= 0 or not tern.fs.exists(exe) then
+					local detail = err
+					if not detail and result then
+						detail = if result.stderr and result.stderr ~= "" then result.stderr else result.stdout
+					end
+					done(detail or T("ui.ssh.compileHelper"), cx2)
+					return
 				end
-				done(detail or T("ui.ssh.compileHelper"), cx2)
+				write_helper_path(dir, win_exe, function()
+					clean_stale_helpers(dir, exe_name, cs_name)
+					done(nil, cx2)
+				end)
+			end)
+		end)
+		if not ok_run then
+			done(tostring(run_err or T("ui.ssh.compileHelper")), cx)
+		end
+	end
+	if not tern.fs.exists(cs_path) then
+		fs_compat.write(cs_path, HELPER_CS, function(ok, w_err)
+			if not ok then
+				done(tostring(w_err or T("ui.ssh.compileHelper")), cx)
 				return
 			end
-			write_helper_path(dir, win_exe)
-			clean_stale_helpers(dir, exe_name, cs_name)
-			done(nil, cx2)
+			compile_helper()
 		end)
-	end)
-	if not ok_run then
-		done(tostring(run_err or T("ui.ssh.compileHelper")), cx)
+		return
 	end
+	compile_helper()
 end
 M.ensure_helper = ensure_helper
 
@@ -1916,6 +1938,42 @@ function M.prepare(profile, book, mode, files)
 		if not mux_same or mux_current ~= mux_body then tern.fs.write(mux_path, mux_body) end
 	end
 	return path, argv, nil
+end
+
+function M.write_changed_files(files, done)
+	local changed = {}
+	for _, file in files or {} do
+		local dir = file.path:match("^(.*)[/\\]")
+		if dir and not tern.fs.exists(dir) then
+			pcall(tern.fs.mkdir, dir)
+		end
+		local same, current = pcall(tern.fs.read, file.path, #file.text + 1)
+		if not same or current ~= file.text then
+			table.insert(changed, file)
+		end
+	end
+	if #changed == 0 then
+		done(true, nil)
+		return
+	end
+	fs_compat.write_all(changed, done)
+end
+
+function M.prepare_async(profile, book, mode, done)
+	local files = {}
+	local path, argv, err = M.prepare(profile, book, mode, files)
+	if err or not path then
+		done(nil, nil, err or T("ui.ssh.prepareFiles"))
+		return
+	end
+	M.write_changed_files(files, function(ok, w_err)
+		if not ok then
+			diag.log("files", "prepare_async write failed", tostring(w_err or ""))
+			done(nil, nil, T("ui.ssh.prepareFiles"))
+			return
+		end
+		done(path, argv, nil)
+	end)
 end
 
 function M.parse_target(text)

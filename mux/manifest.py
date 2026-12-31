@@ -7,7 +7,7 @@ RUNTIME = '''
 LICENSE THIRD_PARTY_NOTICES.md plugin.toml
 icons/ssh-manager.svg icons/sftp-files.svg icons/ssh-tunnel.svg icons/ssh-workspace.svg icons/ssh-sidebar.svg
 locales/en.json locales/zh.json
-auth.luau book_ui.luau diag.luau dialogs.luau editor.luau host.luau host_rpc.luau
+auth.luau book_ui.luau diag.luau dialogs.luau editor.luau fs_compat.luau host.luau host_rpc.luau
 i18n.luau login.luau monitor_panel.luau mux_manager.luau mux_prompt.luau mux_release.luau notifications.luau
 pane_actions.luau quick_connect.luau sftp.luau sftp_session.luau sftp_transfers.luau
 sidebar.luau ssh.luau ssh_tools.luau store.luau text_edit.luau tunnel_widget.luau
@@ -36,7 +36,7 @@ mux/ipc_unix.go mux/ipc_windows.go mux/proc_unix.go mux/proc_windows.go
 tests/01-sidebar-icons-commands.txt tests/02-sidebar-phone-drawer.txt
 tests/03-overlay-monitor-panel.txt tests/04-overlay-modals-escape.txt
 tests/05-blocks-scoped-commands.txt tests/06-v2-book-sidebar-editor.txt
-tests/07-v2-sftp-layouts.txt
+tests/07-v2-sftp-layouts.txt tests/08-sftp-beside-split.txt
 '''.split()
 
 

@@ -4,8 +4,12 @@ local diag = require("./diag")
 local i18n = require("./i18n")
 local M = {}
 local POOL_SIZE = 64
+local PRE_REGISTER = 4
+local SLOTS_KV_KEY = "auth_ready_slots"
 local pending = {}
 local registered = {}
+local pool_limit = PRE_REGISTER
+local persisted_slots = 0
 local cursor = 0
 local sequence = 0
 local timer = nil
@@ -49,24 +53,52 @@ function M.ready(token, cx)
 	pending[token] = nil
 	if not next(pending) and timer then timer:cancel(); timer = nil end
 end
+local function read_persisted_slots()
+	if not (tern and tern.kv and tern.kv.get) then return 0 end
+	local ok, saved = pcall(tern.kv.get, SLOTS_KV_KEY)
+	if ok and type(saved) == "number" and saved >= 0 then
+		return math.min(math.floor(saved), POOL_SIZE)
+	end
+	return 0
+end
+local function persist_slots(count)
+	local clamped = math.min(math.max(math.floor(count), 0), POOL_SIZE)
+	if clamped <= persisted_slots then return end
+	persisted_slots = clamped
+	if tern and tern.kv and tern.kv.set then
+		pcall(tern.kv.set, SLOTS_KV_KEY, clamped)
+	end
+end
 local function alloc_slot()
-	for _ = 1, POOL_SIZE do
-		cursor = (cursor % POOL_SIZE) + 1
+	-- Rotate within the already-registered pool first so sequential launches
+	-- avoid immediate Restart collisions without growing Settings > Keyboard.
+	for _ = 1, pool_limit do
+		cursor = (cursor % pool_limit) + 1
 		local token = "SSH_MANAGER_READY_SLOT_" .. tostring(cursor)
 		if not pending[token] then
-			return token
+			return token, cursor
+		end
+	end
+	for i = pool_limit + 1, POOL_SIZE do
+		local token = "SSH_MANAGER_READY_SLOT_" .. tostring(i)
+		if not pending[token] then
+			pool_limit = i
+			cursor = i
+			return token, i
 		end
 	end
 	repeat
 		sequence += 1
-		local token = "SSH_MANAGER_READY_SLOT_" .. tostring(POOL_SIZE + sequence)
+		local n = POOL_SIZE + sequence
+		local token = "SSH_MANAGER_READY_SLOT_" .. tostring(n)
 		if not pending[token] then
-			return token
+			return token, n
 		end
 	until false
 end
 local function register_slot(token)
 	if registered[token] then return end
+	if not (tern and tern.command) then return end
 	registered[token] = true
 	-- Hidden callbacks are never shown in the palette; don't register a
 	-- locale listener for each live authentication slot.
@@ -81,13 +113,33 @@ local function register_slot(token)
 		end,
 	})
 end
+-- Pre-register the reusable readiness slots so panes restored across a Tern
+-- restart or plugin reload can invoke LocalCommand on Restart without hitting
+-- "No plugin has this action". Called after user-facing commands register so
+-- internal callbacks stay at the end of Settings > Keyboard.
+function M.warm()
+	local saved = read_persisted_slots()
+	if saved > persisted_slots then persisted_slots = saved end
+	if saved > pool_limit then pool_limit = saved end
+	for i = 1, pool_limit do
+		register_slot("SSH_MANAGER_READY_SLOT_" .. tostring(i))
+	end
+end
 function M.begin(hostkey, custom_token)
 	local is_remote = type(custom_token) == "string" and custom_token ~= ""
-	local token = if is_remote then custom_token else alloc_slot()
+	local token, slot_index
+	if is_remote then
+		token = custom_token
+	else
+		token, slot_index = alloc_slot()
+	end
 	local state = { token = token, hostkey = if is_remote then false else hostkey, ready = false, deadline = tern.now() + 300000 }
 	pending[token] = state
 	if not is_remote then
 		register_slot(token)
+		if slot_index and slot_index > PRE_REGISTER then
+			persist_slots(slot_index)
+		end
 	end
 	if not timer then timer = tern.timer(200, sweep) end
 	return state

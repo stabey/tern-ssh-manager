@@ -298,6 +298,9 @@ function M.register(host_ctx: any)
 			if type(data.source) ~= "string" then return { ok = false, error = "invalid_path" } end
 			diag.log("rpc", "mux_install", tostring(data.version or ""), rpc_peer_tag(ev))
 			mux.install(data.source, function(ok, reason)
+				if not ok then
+					diag.log("rpc", "mux_install failed", tostring(reason or ""), rpc_peer_tag(ev))
+				end
 				ev:reply({ ok = ok, error = reason })
 			end)
 			return nil

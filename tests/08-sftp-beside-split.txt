@@ -1,0 +1,45 @@
+# Regression test for:
+# 1. Restart readiness callback pre-registration (auth.warm): running
+#    SSH_MANAGER_READY_SLOT_1 on a fresh window before any connect must not fail.
+# 2. Ctrl+Alt+U (plugin.ssh-manager.files): opening SFTP from a focused SSH
+#    terminal on desktop MUST split side-by-side (~60% SSH left, ~40% SFTP right)
+#    and NEVER park the SSH terminal.
+size 1280 800
+ready
+tabs vertical
+wait 300
+
+# Verify Restart readiness slot is pre-registered before any connect (zero errors/toasts).
+plugins run plugin.ssh-manager.SSH_MANAGER_READY_SLOT_1
+plugins run plugin.ssh-manager.SSH_MANAGER_READY_SLOT_4
+wait 150
+
+# Create a test host profile (RFC 5737 TEST-NET-1 keeps ssh connecting cleanly).
+plugins run plugin.ssh-manager.new
+expect-node ".plugin-mount[data-slot='overlay.modal'] .se-root"
+click ".se-page .se-grid-2:nth-child(1) .se-field:nth-child(1) input"
+type "sftp-split-host"
+click ".se-page .se-grid-host .se-field:nth-child(1) input"
+type "192.0.2.1"
+click ".se-page .se-grid-2:nth-child(3) .se-field:nth-child(1) input"
+type "ops"
+click ".se-actions .se-primary"
+expect-node ".ssh-sb-row .ssh-sb-row-main"
+wait 250
+
+# Open SSH Book, select the profile, and click Connect to launch a live SSH terminal tab.
+plugins run plugin.ssh-manager.book
+expect-node ".ssh-book .ssh-card"
+click ".ssh-book .ssh-card .ssh-card-main"
+expect-node ".ssh-book .ssh-insp-connect"
+click ".ssh-book .ssh-insp-connect"
+wait 800
+
+# Invoke the exact Ctrl+Alt+U action (`plugin.ssh-manager.files`) on the focused SSH terminal.
+plugins run plugin.ssh-manager.files
+expect-node ".files"
+expect-node ".tn-stage > .tn-div.row"
+expect-node "section.tn-pane.multi .files"
+expect-node "section.tn-pane.multi:not(.on)"
+wait 300
+shot sftp-beside-split

@@ -2,6 +2,30 @@
 
 ## Unreleased / 尚未发布
 
+## [v0.2.1](https://github.com/stabey/tern-ssh-manager/releases/tag/v0.2.1)
+
+### Fixed
+
+- **Tern 1.0.8 async file I/O compatibility:** Properly await asynchronous file writes and removals across Windows connection-sharing installation, in-plugin updates, SSH configuration/helper preparation, and host-key verification prompts while remaining compatible with Tern 1.0.0–1.0.7.
+- **SFTP side-by-side placement (`Ctrl+Alt+U`):** Opening SFTP from a focused SSH terminal on desktop now splits cleanly side-by-side (~60% terminal / ~40% SFTP) instead of taking over the pane and parking the SSH terminal.
+- **SSH pane Restart error toast:** Restarting a disconnected SSH pane after a plugin reload, update, or Tern restart no longer shows a “No plugin has this action” error notification when reconnecting.
+
+### Improved
+
+- **Windows connection-sharing reuse and reliability:** Reuses an already-verified `tsm-mux` binary across plugin updates whenever its digest is unchanged, retries briefly if Windows Defender holds a transient file lock after download, and reports clearer diagnostic errors when remote installation fails.
+
+---
+
+### 修复
+
+- **兼容 Tern 1.0.8 异步文件写入与删除**：在 Windows 连接复用组件安装、插件内自动更新、SSH 配置与辅助文件生成以及主机密钥确认流程中正确等待异步写入完成，同时保持对 Tern 1.0.0–1.0.7 的向后兼容。
+- **修复 `Ctrl+Alt+U` 打开 SFTP 时停放 SSH 终端的问题**：在桌面端从当前 SSH 终端打开 SFTP 现已稳定采用左右分屏（约 60% 终端 / 40% SFTP），不再覆盖原窗格并将 SSH 终端停放为悬浮卡片。
+- **修复重启已断开 SSH 窗格时的误报提示**：在重载插件、升级或重启 Tern 后，点击已断开 SSH 窗格的 Restart 重新连接时，不再弹出 “No plugin has this action” 错误提示。
+
+### 优化
+
+- **优化 Windows 连接复用组件的复用与稳定性**：插件升级时若 `tsm-mux` 二进制摘要未变化，自动复用已校验的本地文件而不再重复下载；下载后遇到 Windows Defender 短暂占用文件时自动重试，并在远程安装失败时提供更清晰的错误诊断信息。
+
 ## [v0.2.0](https://github.com/stabey/tern-ssh-manager/releases/tag/v0.2.0)
 
 ### Highlights

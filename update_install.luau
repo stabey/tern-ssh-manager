@@ -1,4 +1,5 @@
 -- Window only. Install a verified release ZIP, never the moving default branch.
+local fs_compat = require("./fs_compat")
 local M = {}
 local repo = "https://github.com/stabey/tern-ssh-manager"
 local windows = tern.runtime.os == "windows"
@@ -48,7 +49,7 @@ end
 
 local function clear(job)
 	tern.kv.set(pendingKey, nil)
-	if job.id:match("^%x+$") then pcall(tern.fs.remove, staging .. job.id) end
+	if job.id:match("^%x+$") then fs_compat.remove(staging .. job.id) end
 end
 
 -- The CLI can outlive its original VM. The newly loaded manifest, not a
@@ -115,14 +116,20 @@ function M.start(release, done)
 		local started = pcall(tern.fetch, url, { timeout_ms = 60000 }, function(response, fresh)
 			if response.error or response.status ~= 200 then return finish("download", fresh) end
 			if tern.sha256(response.body) ~= release.digest then return finish("invalid", fresh) end
-			local saved = pcall(function()
-				tern.fs.mkdir(source)
-				tern.fs.write(zip, response.body)
+			if not pcall(tern.fs.mkdir, source) then return finish("failed", fresh) end
+			fs_compat.write(zip, response.body, function(ok)
+				if not ok then
+					if not pcall(tern.timer, 0, function(live_cx) finish("failed", live_cx) end) then
+						finish("failed", nil)
+					end
+					return
+				end
+				local active = tern.kv.get(pendingKey)
+				if not active or active.id ~= id then return end
+				local argv = if windows then { "tar.exe", "-xf", zip, "-C", source }
+					else { "unzip", "-q", zip, "-d", source }
+				process(argv, "extract", install)
 			end)
-			if not saved then return finish("failed", fresh) end
-			local argv = if windows then { "tar.exe", "-xf", zip, "-C", source }
-				else { "unzip", "-q", zip, "-d", source }
-			process(argv, "extract", install)
 		end)
 		if not started then finish("download", cx) end
 	end

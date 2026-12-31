@@ -4,6 +4,7 @@ local i18n = require("./i18n")
 local L = i18n.t
 local mux = require("./mux_manager")
 local ssh = require("./ssh")
+local diag = require("./diag")
 local M = {}
 local waiting = {}
 local offered = {}
@@ -36,10 +37,24 @@ local function offer(cx, host, status, resume)
 		if action == "mux_install" then fresh:toast("info", L("mux.title"), L("mux.installing")) end
 		fresh.hosts:send(host, {
 			rpc = action, arch = status.arch, version = status.version, source = source,
-		}, { timeout_ms = 75000 }):next(function(reply, _, ready)
+		}, { timeout_ms = 75000 }):next(function(reply, rpc_err, ready)
 			if ready then
 				if type(reply) ~= "table" or not reply.ok then
-					local key = if action == "mux_skip" then "mux.save" else error_key(reply and reply.error)
+					local reason = if type(reply) == "table" then reply.error else rpc_err
+					diag.log("mux", action .. " failed", tostring(host), tostring(reason or "unknown"))
+					local key
+					if action == "mux_skip" then
+						key = "mux.save"
+					elseif type(reply) ~= "table" and rpc_err ~= nil then
+						local msg = tostring(rpc_err):lower()
+						if msg:find("timeout", 1, true) or msg:find("connect", 1, true) or msg:find("host", 1, true) or msg:find("disconnect", 1, true) then
+							key = "mux.host"
+						else
+							key = "mux.failed"
+						end
+					else
+						key = error_key(reply and reply.error)
+					end
 					ready:toast("warning", L("mux.title"), L(key))
 				elseif action == "mux_install" then
 					ready:toast("info", L("mux.title"), L("mux.ready"))

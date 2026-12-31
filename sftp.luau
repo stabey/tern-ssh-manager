@@ -1755,6 +1755,7 @@ files = {
 		local launch = if #args >= 4 then args else (if type(restored.args) == "table" and #restored.args >= 4 then restored.args else {})
 		local need_askpass_entries = nil
 		local need_askpass_id = nil
+		local prepare_files = nil
 		if #launch < 4 then
 			local ok_q, queued = pcall(tern.kv.get, "sftp_launch")
 			if ok_q and type(queued) == "table" and #queued >= 4 then
@@ -1768,8 +1769,10 @@ files = {
 				local pick = if book.recent and book.recent[1] then store.find(book, book.recent[1]) else nil
 				if not pick and #profiles > 0 then pick = profiles[1] end
 				if pick then
-					local cfg = select(1, ssh.prepare(pick, book, "sftp"))
+					local files = {}
+					local cfg = select(1, ssh.prepare(pick, book, "sftp", files))
 					if type(cfg) == "string" and cfg ~= "" then
+						prepare_files = files
 						local wanted = ssh.password_chain(pick, book)
 						local ask = ""
 						if #wanted > 0 then
@@ -1881,15 +1884,26 @@ files = {
 					tern.timer(0, function() redraw(state, cx) end)
 					run(state, cx, "list", state.path, nil, state.raw)
 				end
-				if need_askpass_entries and need_askpass_id then
+				local function after_prepare()
+					if not live(state) then return end
+					if need_askpass_entries and need_askpass_id then
+						local ssh = require("./ssh")
+						ssh.write_askpass(need_askpass_id, need_askpass_entries, function(path)
+							if path then state.args[5] = path end
+							start_list()
+						end, ssh.is_win_mux_config(state.args[3], nil))
+						return
+					end
+					start_list()
+				end
+				if prepare_files and #prepare_files > 0 then
 					local ssh = require("./ssh")
-					ssh.write_askpass(need_askpass_id, need_askpass_entries, function(path)
-						if path then state.args[5] = path end
-						start_list()
-					end, ssh.is_win_mux_config(state.args[3], nil))
+					ssh.write_changed_files(prepare_files, function()
+						after_prepare()
+					end)
 					return
 				end
-				start_list()
+				after_prepare()
 			end)
 		end
 		return state
